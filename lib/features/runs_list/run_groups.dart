@@ -55,10 +55,7 @@ List<String> _keysOf(Run run, RunGrouping by) {
     RunGrouping.host => run.host,
     RunGrouping.dataset => datasetOf(run),
     RunGrouping.pde => pdeOf(run),
-    // `Model` with nothing inside: the server's stand-in for a model it was
-    // never shown (no `run.watch(model)`).
-    RunGrouping.model =>
-      run.architecture.isLeaf && run.architecture.type == 'Model' ? null : run.architecture.type,
+    RunGrouping.model => run.modelType,
     RunGrouping.tag || RunGrouping.none => null,
   };
   if (by == RunGrouping.tag) return run.tags;
@@ -197,7 +194,7 @@ List<String?> runSearchFields(Run run) => [
   run.host,
   ...run.tags,
   run.notes,
-  if (!(run.architecture.isLeaf && run.architecture.type == 'Model')) run.architecture.type,
+  run.modelType,
   ...run.datasets,
   datasetOf(run),
   pdeOf(run),

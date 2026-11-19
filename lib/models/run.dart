@@ -179,7 +179,20 @@ class Run {
   /// The ids of the datasets it trains or is evaluated on.
   final List<String> datasets;
 
+  /// The model's parameters: summed over its layer tree (`run.watch(model)`
+  /// or `run.describe_model(model)`), or the total the script gave
+  /// (`soliton.init(..., parameters=n)`), which is kept as a `Model` with
+  /// nothing inside. 0 if neither was recorded.
   int get parameterCount => architecture.totalParameters;
+
+  /// Whether the model's layers were recorded, not just a total (or nothing).
+  bool get hasLayerTree => !architecture.isLeaf;
+
+  /// The model's type, e.g. `ResNet`; null when no model was described:
+  /// `Model` with nothing inside is the server's stand-in for a model it was
+  /// never shown, or holds a parameter total and nothing more.
+  String? get modelType =>
+      architecture.isLeaf && architecture.type == 'Model' ? null : architecture.type;
 
   double? get latestLoss => lossPreview.isEmpty ? null : lossPreview.last;
 

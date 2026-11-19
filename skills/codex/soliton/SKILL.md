@@ -50,6 +50,9 @@ computes.
 
    `run.watch(model)` also records the model's family (its class), which
    the app groups runs by and shows as an animal on its farm.
+   `run.describe_model(model)` records the model (family, layers, parameter
+   count) without hooks, when layer statistics aren't wanted; for a model
+   that isn't PyTorch, pass `soliton.init(..., parameters=n_params)`.
 
    A sweep or job array is one run per task: parameters in the name and in
    `config`/`setup`, one `project`, a tag such as `sweep-<name>`.

@@ -186,7 +186,7 @@ void main() {
       final tokens = MemoryTokenStore();
       await tester.pumpWidget(app(store, tokens));
       await tester.pumpAndSettle();
-      expect(find.text('All · 11'), findsOneWidget, reason: 'demo data first');
+      expect(find.text('All · 12'), findsOneWidget, reason: 'demo data first');
       expect(find.textContaining('Demo data.'), findsOneWidget);
 
       await tester.tap(find.widgetWithText(TextButton, 'Connect server'));

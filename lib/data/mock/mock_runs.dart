@@ -38,7 +38,7 @@ class MockRun {
   List<LoggedSeries<CurveStep>> get curves => extras?.curves ?? const [];
 }
 
-/// The demo runs: four live, one crashed, five finished (four of them a
+/// The demo runs: four live, one crashed, six finished (four of them a
 /// small sweep over an FNO's modes and width) and one queued.
 List<MockRun> buildMockRuns(DateTime now) => [
   _buildRun(
@@ -360,6 +360,38 @@ List<MockRun> buildMockRuns(DateTime now) => [
     finalAccuracy: 0.913,
     peakLearningRate: 1e-3,
     seed: 4,
+  ),
+  // A JAX model the logger can't read: only its parameter count, from
+  // `soliton.init(..., parameters=n)`.
+  _buildRun(
+    id: 'deeponet-darcy-jax',
+    project: 'pde-surrogates',
+    host: 'Sherlock',
+    status: RunStatus.finished,
+    startedAt: now.subtract(const Duration(days: 1, hours: 9)),
+    endedAt: now.subtract(const Duration(days: 1, hours: 4)),
+    currentStep: 20000,
+    totalSteps: 20000,
+    totalEpochs: 0,
+    architecture: const LayerInfo(
+      name: 'deeponet-darcy-jax',
+      type: 'Model',
+      ownParameters: 2186241,
+    ),
+    hyperparameters: const {
+      'Training samples': '1,000',
+      'Validation samples': '100',
+      'Loss': 'Relative L2',
+      'PDE': 'Darcy flow 2D',
+      'Framework': 'JAX + Flax',
+      'Optimizer': 'Adam',
+      'Learning rate': '1e-3 (exponential decay)',
+      'Batch size': '100',
+    },
+    initialLoss: 0.9,
+    finalLoss: 0.018,
+    peakLearningRate: 1e-3,
+    seed: 9,
   ),
   ..._sweepRuns(now),
   _queuedRun(now),

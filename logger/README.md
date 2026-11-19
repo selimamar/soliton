@@ -179,6 +179,20 @@ counts is sent along.
 
 With DistributedDataParallel, log from rank 0 only.
 
+### `run.describe_model(model)`: the model, without watching it
+
+Records the same architecture tree (each module's class and parameter
+count) once, but adds no hooks: nothing is measured while it trains. The
+app shows the model's family, its parameter count and the tree on the
+Overview, without layer statistics or the network diagram. Use it instead
+of `watch()` when per-layer statistics aren't wanted; after `watch()` it
+does nothing.
+
+For a model the logger can't read (JAX, a solver's own code), pass its
+parameter count instead: `soliton.init(..., parameters=n_params)`. The app
+shows the count; a later `describe_model()` or `watch()` replaces it with the
+layers.
+
 ### Fields: `run.log_field`, `run.log_rollout`, `run.capture_layers`
 
 For neural operators and other models that predict a field (a PDE solution

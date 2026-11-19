@@ -17,6 +17,8 @@ with soliton.init(
     tags=["baseline"], notes="Why this run exists, in a sentence.",
 ) as run:
     run.watch(model, every=100)             # PyTorch: layer statistics, network diagram
+    # Or run.describe_model(model): the model and its parameter count only, no hooks.
+    # Not PyTorch (JAX, ...): soliton.init(..., parameters=n_params) for the count.
     for epoch in range(epochs):
         for x, y in loader:
             loss = criterion(model(x), y)

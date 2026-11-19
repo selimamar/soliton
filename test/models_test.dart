@@ -96,6 +96,57 @@ void main() {
     });
   });
 
+  group('Run.parameterCount', () {
+    // The `architecture` as the server sends it.
+    Run withArchitecture(Map<String, Object?> architecture) => Run.fromJson(
+      throughJson({
+        ...buildMockRuns(DateTime(2026, 11, 18)).first.run.toJson(),
+        'architecture': architecture,
+      }),
+    );
+
+    test('sums the layer tree when the layers were recorded', () {
+      final run = withArchitecture({
+        'name': 'TinyNet',
+        'type': 'TinyNet',
+        'ownParameters': 0,
+        'children': [
+          {'name': 'conv', 'type': 'Conv2d', 'ownParameters': 40, 'children': <Object>[]},
+          {'name': 'head', 'type': 'Linear', 'ownParameters': 771, 'children': <Object>[]},
+        ],
+      });
+      expect(run.parameterCount, 811);
+      expect(run.hasLayerTree, isTrue);
+      expect(run.modelType, 'TinyNet');
+    });
+
+    test('is the saved total when only that was recorded', () {
+      // soliton.init(..., parameters=n): a `Model` with nothing inside, holding the total.
+      final run = withArchitecture({
+        'name': 'jax',
+        'type': 'Model',
+        'ownParameters': 1234567,
+        'children': <Object>[],
+      });
+      expect(run.parameterCount, 1234567);
+      expect(run.hasLayerTree, isFalse);
+      expect(run.modelType, isNull);
+    });
+
+    test('is 0 when no model was recorded', () {
+      // The server's stand-in for a model it was never shown.
+      final run = withArchitecture({
+        'name': 'r',
+        'type': 'Model',
+        'ownParameters': 0,
+        'children': <Object>[],
+      });
+      expect(run.parameterCount, 0);
+      expect(run.hasLayerTree, isFalse);
+      expect(run.modelType, isNull);
+    });
+  });
+
   test('LayerInfo.totalParameters sums the whole tree', () {
     const tree = LayerInfo(
       name: 'root',

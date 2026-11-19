@@ -74,16 +74,23 @@ class OverviewTab extends StatelessWidget {
           child: KeyValueGrid(entries: run.hyperparameters, caption: 'Settings of this run.'),
         ),
         SectionCard(
-          title: 'Architecture · ${run.architecture.type}',
-          trailing: Text('${formatCount(run.parameterCount)} params'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _NetworkSection(run: run),
-              const SizedBox(height: 8),
-              ArchitectureTree(root: run.architecture),
-            ],
-          ),
+          title: switch (run.modelType) {
+            final type? => 'Architecture · $type',
+            null => 'Architecture',
+          },
+          trailing: run.parameterCount > 0
+              ? Text('${formatCount(run.parameterCount)} params')
+              : null,
+          child: run.hasLayerTree
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _NetworkSection(run: run),
+                    const SizedBox(height: 8),
+                    ArchitectureTree(root: run.architecture),
+                  ],
+                )
+              : _NoLayers(run: run),
         ),
       ],
     );
@@ -339,6 +346,28 @@ class _LossSentence extends ConsumerWidget {
         ],
       ),
       style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
+    );
+  }
+}
+
+/// In place of the layers, when they weren't recorded: what was, and what
+/// records them.
+class _NoLayers extends StatelessWidget {
+  const _NoLayers({required this.run});
+
+  final Run run;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Text(
+      run.parameterCount > 0
+          ? 'Only the parameter count was recorded. run.describe_model(model) also records '
+                'the layers, and run.watch(model) the network diagram and layer statistics.'
+          : 'No model was recorded. run.describe_model(model) records its layers and '
+                'parameters, run.watch(model) also the network diagram and layer statistics, '
+                'and soliton.init(..., parameters=n) only the count.',
+      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
     );
   }
 }

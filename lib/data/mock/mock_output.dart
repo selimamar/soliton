@@ -13,7 +13,7 @@ RunOutput mockOutput(Run run) {
         'step ${i * 100}: residual ${(1e-2 / i).toStringAsExponential(2)}',
     ] else ...[
       'Loading data ...',
-      'Model: ${run.architecture.type}',
+      if (run.modelType case final type?) 'Model: $type',
       for (var e = 1; e <= run.currentEpoch; e++)
         'epoch $e/${run.totalEpochs}: '
             'loss ${(2.0 / (1 + e)).toStringAsFixed(3)}',

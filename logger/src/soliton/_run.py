@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import math
+import numbers
 import os
 import signal
 import sys
@@ -76,6 +77,7 @@ class Run:
         val_samples: Any = None,
         loss: Any = None,
         pde: Optional[Mapping[str, Any]] = None,
+        parameters: Optional[int] = None,
         datasets: Optional[Iterable[Any]] = None,
         tags: Optional[Iterable[str]] = None,
         notes: str = "",
@@ -124,7 +126,7 @@ class Run:
             "totalSteps": int(total_steps),
             "totalEpochs": int(total_epochs),
             "hyperparameters": _hyperparameters(config, train_samples, val_samples, loss, pde),
-            "architecture": None,
+            "architecture": _parameter_total(name, parameters),
             "tags": _clean_tags(tags),
             "notes": str(notes or "")[:10_000],
             "system": (_system_info(price, _capture_code_setting(capture_code))
@@ -490,6 +492,21 @@ class Run:
             record["epoch"] = self._epoch
         self._files.append(record)
 
+    def describe_model(self, model) -> None:
+        """Records a PyTorch model's layers and parameter counts, without
+        watching it: no hooks, nothing measured while it trains. For per-layer
+        statistics and the network diagram, use watch() instead.
+        """
+        if self._finished:
+            return
+        with self._lock:
+            if self._watcher is not None:
+                return  # watch() has recorded it, with more.
+            if self._description.get("system") is not None:
+                self._description["system"].update(framework_versions())
+            self._description["architecture"] = architecture(model)
+            self._files.append(self._description)  # Updated description, with the model.
+
     def watch(self, model, every: int = 100, layers: LayerFilter = None, max_layers: int = 64) -> None:
         """Collects per-layer statistics from a PyTorch model.
 
@@ -704,6 +721,17 @@ def _pde_entries(pde: Optional[Mapping[str, Any]]) -> dict:
         else:
             entries[f"PDE {key.replace('.', ' ')}"[:200]] = value
     return entries
+
+
+def _parameter_total(name: str, parameters) -> Optional[dict]:
+    """A model known only by its parameter count, as the app reads it: a
+    `Model` with nothing inside (the server's stand-in) holding them all.
+    None without a count."""
+    if parameters is None:
+        return None
+    if isinstance(parameters, bool) or not isinstance(parameters, numbers.Integral) or parameters < 0:
+        raise ValueError(f"parameters must be a whole number, 0 or more, not {parameters!r}")
+    return {"name": name, "type": "Model", "ownParameters": int(parameters), "children": []}
 
 
 def _hyperparameters(config, train_samples, val_samples, loss, pde=None) -> dict:

@@ -167,6 +167,7 @@ import soliton
 with soliton.init("resnet50-cifar", project="classification", config=hparams,
                   total_steps=50_000) as run:
     run.watch(model)                                  # PyTorch: layers, network diagram
+    # (or run.describe_model(model): the model only; not PyTorch: init(..., parameters=n))
     for step, (x, y) in enumerate(loader):
         ...
         run.log({"train/loss": loss, "optim/lr": lr}, step=step)

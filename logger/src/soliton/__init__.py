@@ -65,6 +65,7 @@ def init(
     val_samples: Any = None,
     loss: Any = None,
     pde: Optional[Mapping[str, Any]] = None,
+    parameters: Optional[int] = None,
     datasets: Optional[Iterable[Any]] = None,
     tags: Optional[Iterable[str]] = None,
     notes: str = "",
@@ -92,7 +93,10 @@ def init(
     ("CrossEntropyLoss(label_smoothing=0.1)"), a function or a string.
     These three are listed first among the hyperparameters, then pde: what
     is solved, e.g. {"equation": "Navier-Stokes 2D", "viscosity": 1e-3,
-    "resolution": "64 x 64"} (the app can group runs by PDE). datasets:
+    "resolution": "64 x 64"} (the app can group runs by PDE). parameters:
+    how many parameters the model has, for a model the logger can't read
+    (JAX, a solver's own code); a PyTorch model is read with
+    run.watch(model) or run.describe_model(model) instead. datasets:
     what it trains on, so the app lists it under each dataset: Datasets from
     register_dataset(), dataset ids, or paths (registered on the way). tags, notes:
     to organise runs in the app (e.g. tags=["baseline"]); they only set the
@@ -131,6 +135,7 @@ def init(
         val_samples=val_samples,
         loss=loss,
         pde=pde,
+        parameters=parameters,
         datasets=datasets,
         tags=tags,
         notes=notes,

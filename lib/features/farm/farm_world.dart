@@ -264,8 +264,7 @@ class FarmWorld extends ChangeNotifier {
       (0.52 + 0.3 * math.log(math.max(parameters, 1) / 1e5) / math.ln10).clamp(0.7, 1.6);
 
   /// The model type a run's colour comes from; null if it wasn't logged.
-  static String? familyOf(Run run) =>
-      run.architecture.isLeaf && run.architecture.type == 'Model' ? null : run.architecture.type;
+  static String? familyOf(Run run) => run.modelType;
 
   FarmAnimal animalOf(Run run) => animals[familyOf(run)] ?? FarmAnimal.duck;
 

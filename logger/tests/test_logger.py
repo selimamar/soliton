@@ -173,6 +173,19 @@ def test_tags_and_notes_are_cleaned_up_as_the_server_takes_them(tmp_path):
     assert records(run)[0]["tags"] == ["sweep"], "a single string is one tag"
 
 
+def test_a_parameter_count_is_saved_as_a_model_with_nothing_inside(tmp_path):
+    run = offline(tmp_path, name="jax", parameters=1_234_567)
+    run.finish()
+    assert records(run)[0]["architecture"] == {
+        "name": "jax", "type": "Model", "ownParameters": 1_234_567, "children": []}
+    run = offline(tmp_path, name="none")
+    run.finish()
+    assert records(run)[0]["architecture"] is None, "the server fills in its stand-in"
+    for wrong in (-1, 1.5, "10", True):
+        with pytest.raises(ValueError, match="parameters"):
+            offline(tmp_path, name="wrong", parameters=wrong)
+
+
 def test_uncountable_samples_are_left_out_with_a_warning(tmp_path):
     with pytest.warns(UserWarning, match="training samples: can't count"):
         run = offline(tmp_path, train_samples=iter(range(10)))

@@ -29,10 +29,10 @@ class FlakyRunRepository extends MockRunRepository {
   }
 }
 
-/// All eleven demo runs are listed. The list is lazy and the test screen only
+/// All twelve demo runs are listed. The list is lazy and the test screen only
 /// fits three cards, so the last one is checked by scrolling to it.
 void expectAllRuns(WidgetTester tester) {
-  expect(find.text('All · 11'), findsOneWidget);
+  expect(find.text('All · 12'), findsOneWidget);
   expect(find.text('resnet50-cifar'), findsOneWidget);
 }
 
@@ -58,8 +58,8 @@ void main() {
     expect(find.byType(RunCard), findsOneWidget);
     expect(find.text('unet-seg'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('All · 11'));
-    await tester.tap(find.text('All · 11'));
+    await tester.ensureVisible(find.text('All · 12'));
+    await tester.tap(find.text('All · 12'));
     await tester.pumpAndSettle();
     expect(find.byType(RunCard), findsAtLeast(2));
   });
@@ -144,6 +144,25 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.getTopLeft(architecture), before);
+  });
+
+  testWidgets("the Overview shows a run's parameter count, from its layers or its total", (
+    tester,
+  ) async {
+    await openApp(tester, '/runs/resnet50-cifar');
+    await tester.scrollUntilVisible(
+      find.text('Architecture · ResNet'),
+      200,
+      scrollable: visibleList(),
+    );
+    expect(find.text('23.5M params'), findsOneWidget);
+
+    // A JAX model: only the total from soliton.init(..., parameters=n).
+    await openApp(tester, '/runs/deeponet-darcy-jax');
+    await tester.scrollUntilVisible(find.text('Architecture'), 200, scrollable: visibleList());
+    expect(find.text('2.2M params'), findsOneWidget);
+    expect(find.textContaining('Only the parameter count was recorded'), findsOneWidget);
+    expect(find.textContaining('network diagram appears'), findsNothing);
   });
 
   testWidgets('a fast horizontal swipe on a chart does not switch tabs', (tester) async {
@@ -232,7 +251,11 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(locationOf(tester), '/settings');
-    await tester.scrollUntilVisible(find.text('Version $appVersion'), 300, scrollable: visibleList());
+    await tester.scrollUntilVisible(
+      find.text('Version $appVersion'),
+      300,
+      scrollable: visibleList(),
+    );
     expect(find.text('Version $appVersion'), findsOneWidget);
   });
 }

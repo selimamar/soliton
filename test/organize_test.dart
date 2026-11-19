@@ -67,6 +67,7 @@ void main() {
           'fno-ns-m16-w64',
           'queued-52340117',
         ],
+        'pde-surrogates': ['deeponet-darcy-jax'],
         'segmentation': ['unet-seg'],
       });
       expect(groupRuns(runs, RunGrouping.model).map((g) => g.label), [
@@ -76,7 +77,7 @@ void main() {
         'ResNet',
         'UNet',
         'VisionTransformer',
-        'Model not logged', // The queued job.
+        'Model not logged', // The queued job, and the JAX run: only its parameter count.
       ]);
       expect(summary(groupRuns(runs, RunGrouping.dataset))['CIFAR-10'], [
         'resnet50-cifar',

@@ -47,6 +47,43 @@ def test_the_architecture_tree_counts_parameters(tmp_path):
     assert total == sum(p.numel() for p in model.parameters())
 
 
+def test_describing_a_model_records_its_tree_without_watching_it(tmp_path):
+    model = TinyNet()
+    run = offline(tmp_path)
+    run.describe_model(model)
+    model(torch.randn(2, 1, 8, 8)).sum().backward()
+    run.log({"train/loss": 1.0}, step=0)
+    run.finish()
+    saved = records(run)
+    tree = saved[1]["architecture"]
+    assert tree["type"] == "TinyNet" and [c["name"] for c in tree["children"]] == ["conv", "act", "head"]
+    assert sum(c["ownParameters"] for c in tree["children"]) == sum(p.numel() for p in model.parameters())
+    assert "flow" not in tree, "the layer order comes from watching the model run"
+    assert not any(r["type"] == "layers" for r in saved), "nothing is measured"
+    assert not model._forward_hooks and not model.conv._forward_hooks
+
+
+def test_describing_a_watched_model_keeps_what_watch_recorded(tmp_path):
+    model = TinyNet()
+    run = offline(tmp_path)
+    run.watch(model)
+    model(torch.randn(2, 1, 8, 8))
+    run.describe_model(model)
+    run.finish()
+    descriptions = [r for r in records(run) if r["type"] == "run"]
+    assert "flow" in descriptions[-1]["architecture"]
+
+
+def test_the_parameter_total_gives_way_to_the_model(tmp_path):
+    model = TinyNet()
+    run = offline(tmp_path, parameters=12)
+    run.describe_model(model)
+    run.finish()
+    descriptions = [r for r in records(run) if r["type"] == "run"]
+    assert descriptions[0]["architecture"]["ownParameters"] == 12
+    assert descriptions[-1]["architecture"]["type"] == "TinyNet"
+
+
 def test_watching_records_layer_statistics_every_n_forward_passes(tmp_path):
     torch.manual_seed(0)
     model = TinyNet()
