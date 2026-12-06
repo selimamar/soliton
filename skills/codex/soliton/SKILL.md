@@ -61,7 +61,13 @@ computes.
    `project` for what it's about; `tags` for what makes this run different;
    `notes` for why it exists. Give the total (`total_steps`, `t_end`) when
    known, so the app shows progress and time left.
-   Give each logged quantity a human-readable title that names what it measures and includes units when applicable, such as “Validation velocity RMSE (m/s)”.
+   Give each logged quantity a human-readable name that says what it
+   measures, with units when they apply, such as "Validation velocity RMSE
+   (m/s)" (the name is its title in the app). Keep the names the app knows
+   as they are (`train/loss`, `val/loss`, `val/accuracy`, `optim/lr`,
+   `optim/grad_norm`, `loss/<term>`, `val/rel_l2`, `perf/...`): they get
+   their own charts and the training-health warnings. A curve's axes say
+   theirs in `x_label` and `y_label`.
 
 3. **Set up where it runs** (`references/where-it-runs.md`): the logger on
    `PYTHONPATH` or installed, `SOLITON_DIR` for the local copy, the

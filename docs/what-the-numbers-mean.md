@@ -2,7 +2,10 @@
 
 Every number Soliton shows, what it means and how it is worked out. Most
 values are what your script logged; this page is about the ones the logger,
-the server or the app compute for you.
+the server or the app compute for you. It is also an illustrated PDF,
+[What the numbers mean](numbers-guide/what-the-numbers-mean.pdf), and
+[Reading the numbers](numbers-guide/reading-the-numbers.pdf) is a longer
+guide that says what to do about each value.
 
 Three things hold everywhere:
 

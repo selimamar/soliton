@@ -3,6 +3,12 @@
 - **[Getting started](getting-started.md)**: the app and how to use it in a
   few minutes: running the server, connecting the app, logging a first run,
   and setting up a machine or cluster with `soliton setup`.
+- **[What the numbers mean](what-the-numbers-mean.md)**: every number the
+  app shows, what it means and how it is worked out. Also as illustrated
+  PDFs: [What the numbers mean](numbers-guide/what-the-numbers-mean.pdf)
+  (the same, in 4 pages with formulas) and [Reading the numbers](numbers-guide/reading-the-numbers.pdf)
+  (14 pages: what each value means and what to do about it). Their
+  LaTeX sources are in [numbers-guide/](numbers-guide/).
 - **[On Sherlock](sherlock.md)**: using the logger in Slurm jobs on
   Stanford's Sherlock cluster.
 - **[Hosting the server](hosting.md)**: putting the server online, always

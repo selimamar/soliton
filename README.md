@@ -1,6 +1,7 @@
 # Soliton
 
 **[Getting started](docs/getting-started.md)** ·
+[What the numbers mean](docs/what-the-numbers-mean.md) ·
 [On Sherlock](docs/sherlock.md) ·
 [Hosting the server](docs/hosting.md) ·
 [For coding agents](docs/for-agents.md) ·
@@ -12,6 +13,9 @@ Watch your deep learning training runs from your phone: loss curves,
 hyperparameters, architecture, gradient norms and per-layer activation
 statistics, updating live, with an alert when a run finishes, crashes or
 starts to go wrong.
+
+![Soliton on a laptop, showing a neural operator's predicted and true
+vorticity fields, and on a phone, showing the runs list](docs/showcase/soliton-laptop-phone-2800.webp)
 
 It has three parts:
 

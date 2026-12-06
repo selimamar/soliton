@@ -220,6 +220,9 @@ offline runs). The full logger API is in [logger/README.md](../logger/README.md)
 
 ## 5. What you see
 
+How each number is worked out (time left, cost, the trend arrows, the field
+errors) is in [What the numbers mean](what-the-numbers-mean.md).
+
 - **Runs** (training), **Compute** (simulations), **Data** (datasets) and
   **Board** (to-do cards): the bar at the bottom, or the side on a wide
   screen. Each list has search and status filters (Queued, while some are;

@@ -88,6 +88,11 @@ with soliton.init(
   as `loss/<term>`; field errors as `val/rel_l2` and `val/rel_l2/<variable>`;
   `perf/inference_s`, `perf/solver_s`. Anything else shows under "Other
   metrics".
+- **Every other quantity** gets a human-readable name that says what it
+  measures, with units when they apply, such as "Validation velocity RMSE
+  (m/s)": the name is its title in the app. Keep the names above as they
+  are, since they give the charts and the training health below. A curve's
+  axes say theirs in `x_label` and `y_label`.
 - **Training health** comes free from those names: the logger warns (in
   the app, with an alert) when a loss turns NaN, a training loss climbs back
   up, or `optim/grad_norm` blows up. So log the gradient norm when the
