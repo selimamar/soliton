@@ -1,0 +1,266 @@
+% Figures shared by both versions of the guide, drawn as the app draws its
+% cards, from the made-up data in figure-data.tex. \co{n} marks are empty
+% unless the document defines \co.
+
+\newcommand{\figThinning}{%
+\begin{tcolorbox}[appcard]
+\begin{tikzpicture}
+\begin{axis}[app, width=\linewidth-4pt, height=1.5cm, ymajorgrids=false, ytick=\empty,
+  xtick={0,12,...,120}, xticklabels={}, xmajorgrids]
+  \addplot[outline, line width=0.6pt] table[x=i, y=y]{\thinall};
+  \addplot[accent, line width=0.9pt, mark=*, mark size=1.1pt,
+    mark options={fill=accent, draw=accent}] table[x=i, y=y]{\thinkept};
+\end{axis}
+\end{tikzpicture}
+\end{tcolorbox}}
+
+\newcommand{\figRunCard}{%
+\begin{tcolorbox}[appcard, borderline west={2pt}{0pt}{live}, left=8pt, top=6pt, bottom=6pt]
+{\bfseries\small resnet50-cifar}\hfill\co{1}{\bfseries\fontsize{11}{13}\selectfont 0.585}\par
+\vspace{-1pt}
+{\scriptsize\color{muted}Sherlock · image-classification}\hfill\co{2}{\scriptsize\color{live}↓ 0.081}\par
+\vspace{2pt}
+\co{3}\begin{tikzpicture}
+\begin{axis}[spark, width=\linewidth-4pt-\cowidth]
+  \addplot[ink!70] table[x=i, y=y]{\spark};
+  \addplot[only marks, mark=*, mark size=1.2pt, live] coordinates {(59, 0.584706)};
+\end{axis}
+\end{tikzpicture}\par
+\vspace{1pt}
+{\scriptsize Epoch 60/100 · 5h 02m}\co{4}\par\vspace{3pt}
+\co{5}\tikz{\fill[raised, rounded corners=0.6pt] (0,0) rectangle (\linewidth-\cowidth,2pt);
+      \fill[live, rounded corners=0.6pt] (0,0) rectangle ({0.6*(\linewidth-\cowidth)},2pt);}
+\end{tcolorbox}}
+
+\newcommand{\figOverviewTiles}{%
+\tiles{3}{%
+\vtile{Progress}{60.0\%}{$p = s/S$}
+\vtile{Elapsed}{5h 02m}{now − job start}
+\vtile{Remaining}{\textasciitilde 3h 21m}{$R = E\,\dfrac{S-s}{s-s_0}$}
+\vtile{Cost so far}{≈ \$20}{$P\cdot E$}
+\vtile{Expected total}{≈ \$34}{$P\cdot(E+R)$}
+\vtile{Price}{\$4/h}{$P$: 1 × H100}}}
+
+\newcommand{\figHealth}{%
+\begin{tcolorbox}[appcard, colback=accent!5, colframe=accent!35]
+{\color{accent}\medium\small Loss diverging}\par\vspace{1pt}
+{\footnotesize Training loss climbed back up: it is 10 times its lowest point.}\par
+\vspace{4pt}
+\begin{tikzpicture}
+\begin{axis}[app, height=1.9cm, ymode=log, xlabel={values logged},
+  ytick={0.1,1}, yticklabels={0.1,1}, ymin=0.06, ymax=3.2, xmin=0, xmax=130,
+  xtick={0,30,60,90,120}]
+  \addplot[train!40, line width=0.6pt] table[x=i, y=y]{\diverge};
+  \addplot[train] table[x=i, y=med]{\diverge};
+  \draw[outline, dashed, line width=0.5pt] (axis cs:0,0.129) -- (axis cs:130,0.129)
+    node[pos=0.12, above, font=\ticktext, text=muted, inner sep=1.5pt]{$m_{\min}$};
+  \draw[accent, dashed, line width=0.5pt] (axis cs:0,1.291) -- (axis cs:130,1.291)
+    node[pos=0.55, above, font=\ticktext, text=accent, inner sep=1.5pt]{$10\,m_{\min}$};
+  \addplot[only marks, mark=*, mark size=1.6pt, accent] coordinates {(127, 1.389)};
+\end{axis}
+\end{tikzpicture}
+\end{tcolorbox}}
+
+\newcommand{\figResources}{%
+\begin{tcolorbox}[appcard]
+{\medium\small Resources}\hfill{\scriptsize\color{muted}used of asked for}\par\vspace{3pt}
+\renewcommand{\arraystretch}{1.25}\footnotesize
+\begin{tabularx}{\linewidth}{@{}>{\color{muted}}l X@{}}
+Memory & 9.8 peak of 32 GB \hfill{\color{muted}14 GB would do} \\
+CPUs & 2.1 busy on average (at most 3.0) of 8 \\
+GPUs & 88\% busy on average \\
+GPU memory & 31.2 peak of 80 GB \\
+Time & 2h 05m took of 8h 00m \\
+\end{tabularx}\par\vspace{3pt}
+{\scriptsize\color{muted}Next time, ask for}\par\vspace{1pt}
+\colorbox{raised}{\texttt{\footnotesize --mem=14G -c 4 --time=03:00:00}}
+\end{tcolorbox}}
+
+\newcommand{\figLoss}{%
+\begin{screen}{Loss}{0.585}
+\begin{tikzpicture}
+\begin{axis}[app, ymode=log, xmin=0, xmax=30000, ymin=0.45, ymax=4,
+  restrict x to domain=0:30000, xlabel={step},
+  ytick={0.5,1,2}, yticklabels={0.5,1,2}, xtick={0,10000,20000,30000},
+  legend style={at={(1,1)}, anchor=north east}]
+  \addplot[train] table[x=s, y=y]{\losstrain};
+  \addplot[validation] table[x=s, y=y]{\lossval};
+  \legend{Train, Validation}
+  \draw[outline, dashed, line width=0.5pt] (axis cs:21000,0.45) -- (axis cs:21000,4)
+    node[pos=0.04, right, font=\ticktext, text=muted]{job 2};
+\end{axis}
+\end{tikzpicture}
+\end{screen}}
+
+\newcommand{\figLayer}{%
+\begin{tcolorbox}[appcard]
+{\ttfamily\small layer3.1.conv2}\hfill\co{1}\chip{accent}{24.0\% dead}\par\vspace{3pt}
+\co{2}{\scriptsize\color{muted}Activations · 12.5\% zero}\par\vspace{2pt}
+\begin{tikzpicture}
+\begin{axis}[app, width=\linewidth-4pt, height=1.3cm, ymajorgrids=false, ytick=\empty,
+  xtick=\empty, ymin=0, enlarge x limits=0.01]
+  \addplot[ybar interval, fill=activation!80, draw=panel, line width=0.3pt]
+    table[x=x, y=c]{\hist};
+\end{axis}
+\end{tikzpicture}\par\vspace{3pt}
+\co{3}{\scriptsize\color{muted}Grad norm · }{\scriptsize\bfseries 0.048}\par
+\begin{tikzpicture}
+\begin{axis}[spark, height=0.75cm]
+  \addplot[gradient] table[x=i, y=g]{\gradnorm};
+\end{axis}
+\end{tikzpicture}
+\end{tcolorbox}}
+
+\newcommand{\figGPU}{%
+\begin{screen}{GPU use (\%)}{93\%}[mean of 2 GPUs]
+\begin{tikzpicture}
+\begin{axis}[app, height=1.6cm, ymin=0, ymax=100, ytick={0,50,100},
+  xmin=0, xmax=30000, xtick={0,10000,20000,30000}, xlabel={step}]
+  \addplot[train, line width=0.7pt] table[x=s, y=a]{\gpu};
+  \addplot[validation, line width=0.7pt] table[x=s, y=b]{\gpu};
+\end{axis}
+\end{tikzpicture}
+\end{screen}}
+
+\newcommand{\figMemory}{%
+\begin{screen}{Memory (GB)}{8.9 / 32 GB}
+\begin{tikzpicture}
+\begin{axis}[app, height=1.3cm, ymin=0, ymax=32, ytick={0,16,32},
+  xmin=0, xmax=30000, xtick={0,10000,20000,30000}, xlabel={step}]
+  \addplot[train, line width=0.7pt] table[x=s, y=m]{\mem};
+\end{axis}
+\end{tikzpicture}
+\end{screen}}
+
+\newcommand{\figSimCard}{%
+\begin{tcolorbox}[appcard, borderline west={2pt}{0pt}{live}, left=8pt, top=6pt, bottom=6pt]
+{\bfseries\small kh-2048}\hfill\chip{live}{Live}\par
+\vspace{-1pt}
+{\scriptsize\color{muted}Sherlock · turbulence}\par\vspace{2pt}
+\co{1}{\scriptsize t = 6.2 of 10 · \textasciitilde 1h 10m left}\par\vspace{2pt}
+\co{2}{\fontsize{5.6}{6.5}\selectfont\color{muted}Energy}\par
+\begin{tikzpicture}
+\begin{axis}[spark, height=0.7cm]
+  \addplot[ink!70] table[x=t, y=e, restrict x to domain=0:6.2]{\simdata};
+\end{axis}
+\end{tikzpicture}\par\vspace{3pt}
+\co{3}\tikz{\fill[raised, rounded corners=0.6pt] (0,0) rectangle (\linewidth-\cowidth,2pt);
+      \fill[live, rounded corners=0.6pt] (0,0) rectangle ({0.62*(\linewidth-\cowidth)},2pt);}
+\end{tcolorbox}}
+
+\newcommand{\figEnergy}{%
+\begin{screen}{Energy}{}[Now 0.987 · −1.2\% since the start]
+\begin{tikzpicture}
+\begin{axis}[app, height=1.4cm, xmin=0, xmax=10, xlabel={simulated time $t$},
+  ytick={0.99,1.0}, yticklabels={0.99,1.00}, ymin=0.984, ymax=1.003]
+  \addplot[train] table[x=t, y=e]{\simdata};
+\end{axis}
+\end{tikzpicture}
+\end{screen}}
+
+\newcommand{\figCFL}{%
+\begin{screen}{CFL number}{0.35}
+\begin{tikzpicture}
+\begin{axis}[app, height=1.4cm, xmin=0, xmax=10, ymin=0.25, ymax=0.56,
+  ytick={0.3,0.4,0.5}, xlabel={simulated time $t$}]
+  \addplot[train] table[x=t, y=cfl]{\simdata};
+  \draw[accent, line width=0.7pt] (axis cs:0,0.5) -- (axis cs:10,0.5)
+    node[pos=1, above left, font=\ticktext, text=accent, inner sep=1.5pt]{Limit};
+\end{axis}
+\end{tikzpicture}
+\end{screen}}
+
+\newcommand{\figFields}{%
+\begin{tcolorbox}[appcard]
+{\color{accent}\rule[-0.25ex]{1.2pt}{1em}\hspace{0.45em}\medium\small vorticity}\hfill
+{\scriptsize\color{muted}64 × 64 (of 128 × 128)}\par\vspace{4pt}
+\newcommand{\fmap}[4]{\begin{minipage}[t]{0.317\linewidth}
+  {\scriptsize ##1}\par\vspace{1.5pt}
+  \includegraphics[width=\linewidth]{figures/##2.png}\par\vspace{1.5pt}
+  \includegraphics[width=\linewidth, height=2.4pt]{figures/bar-##3.png}\par
+  {\fontsize{5.4}{6.5}\selectfont\color{muted}##4}\end{minipage}}
+\fmap{Prediction}{prediction}{viridis}{−2.63\hfill 3.52}\hfill
+\fmap{Ground truth}{truth}{viridis}{−2.63\hfill 3.52}\hfill
+\fmap{Error}{error}{diverging}{−0.243\hfill 0\hfill 0.243}
+\tiles{3}{%
+\vtile{Relative L2}{6.0\%}{}
+\vtile{RMSE}{0.075}{}
+\vtile{Max error}{0.243}{}}
+\end{tcolorbox}}
+
+\newcommand{\figSpectrum}{%
+\begin{screen}{Energy spectrum}{}[on the full grid]
+\begin{tikzpicture}
+\begin{axis}[app, height=1.6cm, xmode=log, ymode=log, xmin=1, xmax=64,
+  xtick={1,2,4,8,16,32,64}, xticklabels={1,2,4,8,16,32,64}, xlabel={wavenumber $k$},
+  ytick={1e-4,1e-2,1}, yticklabels={$10^{-4}$,$10^{-2}$,1},
+  ymin=1e-5, ymax=2]
+  \addplot[train] table[x=k, y=E]{\spectrum};
+\end{axis}
+\end{tikzpicture}
+\end{screen}}
+
+\newcommand{\figQueue}{%
+\begin{tcolorbox}[appcard, borderline west={2pt}{0pt}{queued}, left=8pt]
+{\medium\small In the queue}\hfill\chip{queued}{Queued}\par\vspace{4pt}
+\renewcommand{\arraystretch}{1.2}\footnotesize
+\begin{tabularx}{\linewidth}{@{}>{\color{muted}}l X@{}}
+Waiting & 2h 13m \\
+Expected start & \textasciitilde 18:40 \\
+Waiting for & Priority: jobs with higher priority go first \\
+Asked for & 8 CPUs · 32 GB · 1 GPU · gpu \\
+\end{tabularx}\par\vspace{2pt}
+{\scriptsize\color{muted}Slurm last asked 4 min ago.}
+\end{tcolorbox}}
+
+\newcommand{\figSweep}{%
+\begin{tcolorbox}[appcard]
+{\medium\small classification}\hfill{\scriptsize\color{muted}best validation loss}\par\vspace{4pt}
+\centering
+\begin{tikzpicture}[x=0.95cm, y=0.42cm, font=\fontsize{6.4}{7.5}\selectfont]
+  \foreach \v/\c [count=\k from 0] in {
+      0.70/5, 0.59/6, 0.61/6, 1.10/0,
+      0.63/6, 0.53/8, 0.57/7, 0.92/2,
+      0.60/6, 0.51/8, 0.54/7, 0.77/4,
+      0.62/6, 0.55/7, 0.58/7, 0.81/3} {
+    \pgfmathtruncatemacro{\col}{mod(\k,4)}
+    \pgfmathtruncatemacro{\row}{\k/4}
+    \ifnum\c<5 \def\txt{white}\else\def\txt{ink}\fi
+    \fill[v\c] (\col,\row) rectangle ++(0.96,0.92);
+    \node[text=\txt] at (\col+0.48,\row+0.46) {\v};
+  }
+  \draw[ink, line width=1.1pt] (1,2) rectangle ++(0.96,0.92);
+  \foreach \l [count=\i from 0] in {$10^{-4}$, $3{\cdot}10^{-4}$, $10^{-3}$, $3{\cdot}10^{-3}$}
+    \node[text=muted, font=\ticktext] at (\i+0.48,-0.4) {\l};
+  \foreach \l [count=\i from 0] in {256, 128, 64, 32}
+    \node[text=muted, font=\ticktext, anchor=east] at (-0.05,\i+0.46) {\l};
+  \node[text=muted, font=\ticktext] at (2,-1.05) {learning rate};
+  \node[text=muted, font=\ticktext, rotate=90] at (-0.75,2) {batch size};
+\end{tikzpicture}
+\end{tcolorbox}}
+
+\newcommand{\figCompare}{%
+\begin{tcolorbox}[appcard]
+{\medium\small Settings that differ}\hfill{\scriptsize\color{muted}14 the same}\par\vspace{3pt}
+\renewcommand{\arraystretch}{1.2}\footnotesize
+\begin{tabularx}{\linewidth}{@{}>{\ttfamily\leavevmode\color{muted}}X l l@{}}
+ & {\color{train}\textbullet}\,{\medium lr-3e-4} & {\color{validation}\textbullet}\,{\medium lr-1e-3} \\
+lr & 3e-4 & 1e-3 \\
+batch\_size & 64 & 128 \\
+warmup\_steps & — & 500 \\
+Code version & a1f9c2e & 7d03b18 \\
+\end{tabularx}
+\end{tcolorbox}}
+
+\newcommand{\figStorage}{%
+\begin{tcolorbox}[appcard, before upper={\setlength{\parskip}{0pt}}]
+{\medium\small Database}\hfill{\bfseries\small 412 MB}\par\vspace{-1pt}
+{\scriptsize\color{muted}3 runs · 1 thinned · 38 MB can be given back to the disk}\par\vspace{4pt}
+\newcommand{\srow}[4]{{\footnotesize ##1}\hfill{\footnotesize ##2}\par\vspace{-1.5pt}
+  \tikz{\fill[raised, rounded corners=0.6pt] (0,0) rectangle (\linewidth,2.5pt);
+        \fill[train, rounded corners=0.6pt] (0,0) rectangle (##3\linewidth,2.5pt);}\par\vspace{-1pt}
+  {\fontsize{5.6}{6.5}\selectfont\color{muted}##4}\par\vspace{3pt}}
+\srow{kh-2048}{182 MB}{1}{1.4M points · 64 snapshots}
+\srow{resnet50-cifar}{96 MB}{0.53}{0.9M points · 12 pictures}
+\srow{gpt-tiny}{21 MB}{0.12}{0.2M points · thinned}
+\end{tcolorbox}}

@@ -61,6 +61,7 @@ computes.
    `project` for what it's about; `tags` for what makes this run different;
    `notes` for why it exists. Give the total (`total_steps`, `t_end`) when
    known, so the app shows progress and time left.
+   Give each logged quantity a human-readable title that names what it measures and includes units when applicable, such as “Validation velocity RMSE (m/s)”.
 
 3. **Set up where it runs** (`references/where-it-runs.md`): the logger on
    `PYTHONPATH` or installed, `SOLITON_DIR` for the local copy, the

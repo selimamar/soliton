@@ -1,0 +1,360 @@
+% What the numbers mean: how Soliton computes every value it shows.
+% Styled like the app's Paper theme (lib/app/theme.dart), with its fonts
+% (assets/fonts) and colormaps (lib/shared/colormaps.dart). The figures are
+% drawn from made-up data: make-figure-data.py writes figure-data.tex and
+% figures/*.png.
+%
+% Build, from this folder:  xelatex what-the-numbers-mean.tex  (twice)
+% Style and figures: guide-style.tex, guide-figures.tex (shared with
+% reading-the-numbers.tex, the longer version).
+\documentclass[10pt, twocolumn]{article}
+
+\usepackage[letterpaper, margin=0.55in, top=0.62in, bottom=0.62in, columnsep=0.26in]{geometry}
+\newcommand{\footertitle}{What the numbers mean}
+\newcommand{\bodysize}{\fontsize{8.9}{12}\selectfont}
+\input{guide-style}
+\input{guide-figures}
+
+% The line under a formula that names its symbols.
+\newcommand{\where}[1]{{\footnotesize\color{muted}#1\par}}
+% A section's opening line: what the screen is for.
+\newcommand{\lead}[1]{{\color{muted}#1\par}}
+
+\begin{document}
+
+% ================================================================ title
+\twocolumn[{%
+\begin{tcolorbox}[enhanced, colback=panel, colframe=hairline, boxrule=0.5pt,
+  arc=2.5pt, left=12pt, right=12pt, top=9pt, bottom=9pt,
+  borderline north={2.5pt}{0pt}{accent}]
+\begin{minipage}[c]{0.065\linewidth}
+  \includegraphics[width=\linewidth]{../../assets/branding/app_mark.png}
+\end{minipage}\hspace{0.02\linewidth}%
+\begin{minipage}[c]{0.6\linewidth}
+  {\titlefont\fontsize{21}{24}\selectfont What the numbers mean\par}
+  \vspace{2pt}
+  {\small\color{muted}Every value Soliton works out for you, and how, screen by screen.\par}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.3\linewidth}\footnotesize\raggedright
+  {\color{muted}Symbols}\\[1pt]
+  $s$ the step reached, $S$ the total steps;
+  $s_0$ the step where this job started;
+  $E$ how long this job has run, $R$ the time left;
+  $t$ simulated time.
+\end{minipage}
+\end{tcolorbox}
+\vspace{0.6em}}]
+
+Most of what you see in Soliton is what your script logged, drawn as it
+came. This sheet explains the rest: the values that are worked out for you.
+
+\begin{itemize}
+\item \textbf{Curves are never smoothed.} A spike you see really happened.
+\item \textbf{Times and costs are for the current job.} A run continued in a
+  new Slurm job starts a new clock; earlier jobs are on the Jobs card.
+\item \textbf{Times update every 10 seconds}, even without new data.
+\end{itemize}
+
+% ================================================================ curves
+\section{Curves}\label{sec:curves}
+
+\lead{Long curves are shortened for display, without losing a spike.}
+
+The server sends at most 1,000 points per curve; a chart line draws at most
+300, a small curve 60. To shorten a curve, Soliton splits it into equal
+stretches and keeps each stretch's \textbf{lowest} and \textbf{highest}
+point, plus the first and last. A NaN always counts as a highest point.
+
+So the lowest loss you read on a chart is the lowest ever logged, and a
+spike keeps its real height. The same method is used when you thin an ended
+run to save space.
+
+\figThinning
+\shot{Thinning}{120 points (grey) shortened to 22 (crimson): the lowest and highest of each of 10 stretches. The spike survives.}
+
+% ================================================================ runs list
+\section{The runs list}
+
+\lead{Each card shows how a run is doing and whether it is still improving.}
+
+\figRunCard
+\shot{Runs list}{A live run: its latest loss and recent change, its loss curve, its epoch and time, and its progress.}
+
+\q{Big number} The latest training loss (or the metric you sorted by).
+
+\q{Change ↓ 0.081} The latest loss minus the loss about a tenth of the way
+back along the small curve. Green ↓ means still falling, red ↑ rising.
+\[
+  \Delta = y_n - y_{n-k},\qquad k = n/10\ \text{(rounded down, at least 1)}
+\]
+\where{$y_1,\dots,y_n$: the $n = 60$ points of the small curve. Here
+$0.585 - 0.666 = -0.081$. Hidden below 0.1\% of the loss, and on crashed runs.}
+
+\q{Progress bar} The share of steps done, $s/S$ (for a simulation,
+$t/t_{\mathrm{end}}$).
+
+\q{Sorting} By a loss or error, runs rank by the lowest value they ever
+logged; by accuracy, by their latest value. Crashed runs go last.
+
+% ================================================================ overview
+\section{A run's Overview}
+
+\lead{How far along, when it ends, what it costs, and whether something is wrong.}
+
+\figOverviewTiles
+\shot{Overview}{A run at step 30,000 of 50,000, on one H100, after 5h 02m.}
+
+\q{Remaining} The time per step so far, times the steps left. It assumes
+the job keeps its average speed, so early estimates (which include setup)
+run long.
+\[
+  R = \frac{E}{s - s_0}\times(S - s)
+\]
+\where{Here $302\ \text{min}/30{,}000 \times 20{,}000 \approx 201$ min, \textasciitilde 3h 21m.
+\textbf{Finishes} is now $+\,R$; a warning appears if that is after the
+Slurm time limit.}
+
+\q{Cost} A price per hour $P$ times the hours: so far $P \times E$, in total
+$P \times (E + R)$. $P$ is your \code{price\_per\_hour} if you gave one;
+otherwise a typical cloud price per GPU (B200 \$7, H200 \$5, H100 \$4, A100
+and V100 \$2.50, L40S \$1.50, L40 \$1.20, A10G \$1, L4/A10/A6000 \$0.80, A40
+\$0.60, 4090 \$0.50, T4/A5000 \$0.40, 3090/A4000 \$0.30); otherwise \$0.05
+per CPU core.
+
+\subsection*{Training health}
+
+\figHealth
+\shot{Overview}{The loss (pale) and its smoothed version (dark): the warning fires when the smoothed loss reaches ten times its lowest point.}
+
+The logger watches for three signs of trouble and warns once per job
+(\code{SOLITON\_HEALTH=0} turns this off).
+
+\q{Loss is NaN} A metric with “loss” in its name became NaN or infinite.
+
+\q{Loss diverging} The training loss, smoothed as the median of its last 9
+values, is \textbf{10 times its lowest point} (and at least 5\% of where it
+started), or it had \textbf{halved and is back to where it started}.
+Checked after 30 values; validation and test losses are skipped.
+
+\q{Gradients blew up} A metric ending in \code{grad\_norm} was NaN, infinite
+or \textbf{over 10 times its usual size} (the median of its last 50 normal
+values) for \textbf{5 values in a row}.
+
+\subsection*{Resources (ended Slurm jobs)}
+
+\figResources
+\shot{Overview}{What an ended job used against what it asked for, and what to ask for next time.}
+
+Usage is measured every 15 seconds; peaks are the highest measurement.
+
+\q{Memory} Suggested: the peak plus a quarter, plus 1~GB, rounded up (to
+4~GB steps above 16~GB). Offered when the job used under half its memory
+and it saves 4~GB or more; above 90\% used, a warning instead.
+\[
+  \text{memory} = \lceil 1.25\times\text{peak} + 1\ \text{GB}\rceil
+\]
+\where{Here $\lceil 1.25 \times 9.8 + 1\rceil = 14$~GB, so \code{--mem=14G}.}
+
+\q{CPUs} Suggested: the busiest number of cores plus a quarter, rounded up,
+when that is half the cores or fewer. Here $\lceil 1.25 \times 3\rceil = 4$
+of 8: \code{-c 4}.
+
+\q{GPUs} A GPU busy under 5\% of the time was idle: ask for fewer. Under
+30\% on average, the GPUs were mostly waiting, often for data. Memory under
+30\% of a 40~GB+ card: a smaller GPU would do.
+
+\q{Time} Suggested: the run time plus 30\%, plus 15 minutes, rounded up to
+the quarter hour, when that is under 60\% of the old limit. Above 90\% of
+the limit, a warning instead. Here $1.3 \times 125 + 15 = 177.5$ min, so
+3 hours: \code{--time=03:00:00}.
+
+\q{Speed-up} With \code{perf/inference\_s} and \code{perf/solver\_s} logged:
+the solver's time divided by the model's. \q{Jobs} For a continued run,
+each job's queue wait, run time and steps.
+
+% ================================================================ metrics
+\section{Metrics}
+
+\lead{Everything your script logged, against the step.}
+
+\figLoss
+\shot{Metrics}{The number is the latest value of the first line. The dashed line marks where job 2 took over.}
+
+Charts are shortened but never smoothed. NaN and infinite values leave a gap
+(on a log scale, so do zero and negative values). On an epochs axis, each
+step becomes $\text{step} \times \text{epochs}/\text{steps}$, as if every
+epoch were the same length. \textbf{Gradient norm (global)} is your own
+\code{optim/grad\_norm}; \textbf{by layer} is measured by the logger (next
+section), with NaN shown as a full-height red bar.
+
+% ================================================================ layers
+\section{Layers}
+
+\lead{With \code{run.watch(model)}: what each layer outputs, and how big its gradients are.}
+
+\figLayer
+\shot{Layers}{One layer: its dead units, how its outputs are spread, and its gradient norm over time.}
+
+Every 100th training step (\code{every=}), the logger records the output of
+each layer with its own weights (up to 64), over the whole batch.
+
+\q{Mean, std} The average output and how widely outputs vary:
+\[
+  \mu = \frac1n\sum_i a_i,\qquad \sigma = \sqrt{\frac1n\sum_i (a_i - \mu)^2}
+\]
+\where{$a_1,\dots,a_n$: every number in the layer's output for the batch.
+One NaN makes both NaN, on purpose.}
+
+\q{Histogram} 32 equal ranges from the smallest to the largest output.
+Exact zeros are counted apart (“12.5\% zero”).
+
+\q{Dead} The share of units (channels, or outputs of a linear layer) that
+were zero for the whole batch. Red above 20\%. It describes the latest batch
+only.
+
+\q{Grad norm} How strongly training pushes on the layer's weights: the
+square root of the sum of the squares of its gradients,
+$\lVert g\rVert = \sqrt{\sum_j g_j^2}$. Shrinking towards the input means
+vanishing gradients; huge means exploding. Read at \code{run.log}, so after
+clipping if you clip first.
+
+\q{Architecture} Each part of the model with its number of parameters
+(including the parts inside it) and its share of the whole.
+
+% ================================================================ system
+\section{System}\label{sec:system}
+
+\lead{How hard the job worked the machine.}
+
+\figGPU
+\figMemory
+\shot{System}{Measured every 15 s and plotted at the step training had reached. The dips (and bumps) are evaluations.}
+
+\q{CPU} How busy the job's cores were: 100\% means all of them, 50\% of 8
+cores is about 4.
+\[
+  \text{CPU\%} = 100\times\frac{\text{CPU time used}}{\text{time passed}\times\text{cores}}
+\]
+
+\q{Memory} What the whole job uses, as Slurm counts it for \code{--mem}
+(its memory minus file cache it can hand back). GB are $1024^3$ bytes.
+
+\q{GPU use} The share of time the GPU was running something, not how hard
+it worked. Low means it was waiting, usually for data. The tile averages the
+GPUs; GPU memory adds them up.
+
+% ================================================================ simulations
+\section{Simulations}
+
+\lead{Progress in simulated time, and checks that the physics stays sound.}
+
+\figSimCard
+\shot{Compute}{A live simulation: simulated time and time left, the value it follows, and its progress.}
+
+\figEnergy
+\figCFL
+\shot{Diagnostics}{Every value against simulated time, with its drift since the start; the CFL number against your limit.}
+
+\q{Remaining} As for training, with simulated time in place of steps:
+\[
+  R = \frac{E}{t - t_0}\times(t_{\mathrm{end}} - t)
+\]
+\where{$t_0$: the simulated time where this job started. At $t = 6.2$ of 10
+after 115 minutes: $115 \times 3.8/6.2 \approx 70$ min. The rate per hour is
+$t$ divided by this job's hours.}
+
+\q{Drift} How far a value has moved since the start, as a share of where it
+started. For a conserved quantity, it is the error that built up.
+\[
+  \text{drift} = \frac{\text{latest} - \text{first}}{|\text{first}|}
+\]
+
+\q{Diverged at $t$} The first logged value or field that is NaN or infinite;
+$t$ is the last valid time. Growth alone doesn't count. The \textbf{CFL
+limit} (\code{cfl\_limit}) is drawn on the \code{cfl} chart, never checked.
+
+% ================================================================ fields
+\section{Fields}
+
+\lead{Maps of a field, and how far a prediction is from the truth.}
+
+\figFields
+\shot{Fields}{Prediction and truth on one colour scale; the error centred on zero (red too high, blue too low).}
+
+\q{Errors} Computed on the full fields, before shrinking for display:
+\[
+  \frac{\lVert p-y\rVert}{\lVert y\rVert},\qquad
+  \sqrt{\frac1n\sum_i (p_i-y_i)^2},\qquad
+  \max_i |p_i-y_i|
+\]
+\where{Relative L2, RMSE and max error; $p$ the prediction, $y$ the truth,
+$\lVert v\rVert = \sqrt{\sum v_i^2}$. 6.0\% means the error is 6\% the size of
+the field.}
+
+\q{Colour scale} Prediction and truth share one scale, lowest to highest of
+both, over every frame. The error map runs from $-\max|e|$ to $+\max|e|$.
+
+\q{What is sent} The field averaged down to at most 128 points a side and 64
+frames, with about five significant digits.
+
+\figSpectrum
+\shot{Fields}{How the true field's energy is shared between large structures (left) and fine detail (right).}
+
+\q{Spectrum} The latest frame, broken into waves (a Fourier transform), with
+the energy of waves of the same size $k$ added up. A blurry prediction drops
+off too early on the right.
+
+\q{Rollouts and validation sets} Each frame's mean, mean square and minimum;
+each sample's relative L2, summed up by median, 90th percentile and worst.
+
+% ================================================================ data
+\section{Data}
+
+\q{Samples, shape} From the largest array in the largest file (or the total
+of your splits). \q{Size} The file or folder. \q{Range} Smallest to largest
+value in the first 64 samples. \q{Fingerprint} A short code from each file's
+name, size and date: it changes when the files do.
+
+% ================================================================ statuses
+\section{Statuses and alerts}
+
+\figQueue
+\shot{Overview}{A job submitted with \code{soliton sbatch}, before it starts.}
+
+\q{Queued} Waiting counts from submission. Expected start and the reason are
+Slurm's answers the last time Soliton asked; they don't refresh on their own.
+
+\q{Lost contact} A live run that sent nothing for \textbf{10 minutes}
+(checked every 30 s) is marked crashed. Any data counts; new data makes it
+live again. At the time limit it reads “Stopped by its Slurm time limit”.
+
+\q{Time-limit alert} Sent once per job if, at its current speed, it will
+miss its Slurm time limit by over 5 minutes, once it has run 10 minutes and
+done 2\% of its steps.
+
+% ================================================================ elsewhere
+\section{Elsewhere}
+
+\figSweep
+\shot{Sweep}{Runs over two hyperparameters: each cell is its best run, brightest best, the best of all outlined.}
+
+\q{Sweep} Each run's lowest value (latest for \code{perf/*}).
+\q{Compare} Best validation loss is the lowest, best accuracy the highest;
+fields share one colour scale.
+
+\noindent\begin{minipage}{\linewidth}
+\figCompare
+\shot{Compare}{Only the hyperparameters that aren't the same in every run (“—”: not set).}
+\end{minipage}
+\vspace{0.4em}
+
+\figStorage
+\shot{Storage}{Each run's estimated size on the server, largest first.}
+
+\q{Storage} About 100 bytes per curve point, plus layer measurements, fields,
+pictures and output. Thinning an ended run keeps 1,000 points per curve and
+the latest field and picture. \q{Farm} Animals grow with the model's
+parameter count, on a log scale: smallest up to 400 thousand, biggest from
+400 million.
+
+\end{document}

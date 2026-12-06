@@ -80,7 +80,7 @@ installs over the old one and keeps their settings.
       into it as `Casks/soliton.rb`, with the first release's version and
       checksum (`shasum -a 256 Soliton-0.3.0.zip`), then check it with
       `brew audit --cask selimamar/tap/soliton`.
-- [ ] So that the release workflow updates the cask's `version` and
+- [x] So that the release workflow updates the cask's `version` and
       `sha256` itself, store a `TAP_TOKEN` secret in this repository: a
       fine-grained token with Contents: Read and write on
       `selimamar/homebrew-tap` only. Without it, the workflow prints the new

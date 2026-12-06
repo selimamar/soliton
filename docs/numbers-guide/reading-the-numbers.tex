@@ -1,0 +1,757 @@
+% Reading the numbers: the longer, explanatory version of the guide to what
+% Soliton shows. Same style and figures as what-the-numbers-mean.tex (the
+% compact version): guide-style.tex, guide-figures.tex, figure-data.tex.
+%
+% Build, from this folder:  xelatex reading-the-numbers.tex  (twice)
+\documentclass[10pt]{article}
+
+\usepackage[letterpaper, margin=0.85in, top=0.8in, bottom=0.75in]{geometry}
+\newcommand{\footertitle}{Reading the numbers}
+\newcommand{\bodysize}{\fontsize{9.8}{14.2}\selectfont}
+% Numbered markers, on the figures and in the text that explains them.
+\newcommand{\mk}[1]{\tikz[baseline=-0.62ex]\node[circle, fill=accent, text=white,
+  inner sep=0pt, minimum size=8.5pt, font=\medium\fontsize{5.6}{6}\selectfont]{#1};}
+\newcommand{\co}[1]{\mk{#1}\hspace{2pt}}
+\newcommand{\cowidth}{10.5pt}
+\input{guide-style}
+\input{guide-figures}
+\usetikzlibrary{arrows.meta}
+
+% A figure on the left, what it shows on the right.
+\newcommand{\side}[3][0.46]{\par\vspace{0.3em}\noindent
+  \begin{minipage}[t]{#1\linewidth}\vspace{0pt}#2\end{minipage}\hfill
+  \begin{minipage}[t]{\dimexpr\linewidth-#1\linewidth-16pt\relax}\vspace{0pt}\raggedright#3\end{minipage}\par\vspace{0.6em}}
+
+% The opening line of a section: what the screen is for.
+\newcommand{\lead}[1]{{\fontsize{11}{15.4}\selectfont\color{muted}#1\par}\vspace{0.3em}}
+
+% The line under a formula that names its symbols.
+\newcommand{\where}[1]{{\small\color{muted}#1\par}}
+
+% A short answer, set apart: the one thing to remember.
+\newcommand{\inshort}[1]{\par\noindent{\medium\color{accent}In short:}\enspace#1\par}
+
+% A worked example, with the numbers in the figures.
+\newtcolorbox{example}{enhanced, colback=panel, colframe=hairline,
+  boxrule=0.5pt, arc=2.5pt, borderline west={2pt}{0pt}{accent},
+  left=10pt, right=9pt, top=6pt, bottom=6pt, before skip=0.7em, after skip=0.7em,
+  before upper={{\medium\fontsize{7}{9}\selectfont\color{accent}\addfontfeature{LetterSpace=8}EXAMPLE}\par\vspace{2pt}\setlength{\parskip}{0.35em}}}
+% Things that surprise people.
+\newtcolorbox{goodtoknow}{enhanced, colback=queued!5, colframe=queued!30,
+  boxrule=0.5pt, arc=2.5pt, left=10pt, right=9pt, top=6pt, bottom=6pt,
+  before skip=0.7em, after skip=0.7em,
+  before upper={{\medium\fontsize{7}{9}\selectfont\color{queued}\addfontfeature{LetterSpace=8}GOOD TO KNOW}\par\vspace{2pt}\setlength{\parskip}{0.35em}}}
+
+\titleformat{\section}
+  {\titlefont\fontsize{17}{21}\selectfont\color{ink}}
+  {\color{accent}\thesection}{0.55em}{}
+\titlespacing*{\section}{0pt}{1.6em}{0.4em}
+\titleformat{\subsection}
+  {\medium\fontsize{11.2}{14}\selectfont\color{ink}}{}{0pt}{}
+\titlespacing*{\subsection}{0pt}{1.2em}{0.2em}
+\setlist{nosep, leftmargin=1.2em, itemsep=0.35em, topsep=0.3em}
+\setlength{\parskip}{0.65em}
+% Keep a heading with what follows it.
+\preto\section{\needspace{7\baselineskip}}
+\preto\subsection{\needspace{4\baselineskip}}
+
+\begin{document}
+
+% ================================================================ title
+\begin{tcolorbox}[enhanced, colback=panel, colframe=hairline, boxrule=0.5pt,
+  arc=2.5pt, left=14pt, right=14pt, top=11pt, bottom=11pt,
+  borderline north={2.5pt}{0pt}{accent}]
+\begin{minipage}[c]{0.08\linewidth}
+  \includegraphics[width=\linewidth]{../../assets/branding/app_mark.png}
+\end{minipage}\hspace{0.025\linewidth}%
+\begin{minipage}[c]{0.88\linewidth}
+  {\titlefont\fontsize{24}{28}\selectfont Reading the numbers\par}
+  \vspace{3pt}
+  {\color{muted}A guide to every value Soliton shows: what it means, where it
+  comes from, and what to do about it.\par}
+\end{minipage}
+\end{tcolorbox}
+
+\vspace{0.4em}
+Most numbers in Soliton are simply what your script logged: a loss, a
+learning rate, an energy. You see them exactly as they were logged.
+
+The rest are numbers Soliton \emph{works out} for you. How far along is the
+run? When will it finish? What has it cost? Is training going wrong? Did the
+job ask for the right amount of memory? How close is a predicted field to
+the truth? This guide explains each of those, one screen at a time.
+
+For every value you'll find, in order: what it tells you, how it is worked
+out (in words, then as a formula), an example using the numbers in the
+pictures, and anything that tends to surprise people. You can read a section
+on its own; you don't need the formulas to use the app.
+
+\subsection*{Who works out what}
+
+Three programs share the work. Knowing which one computes a value tells you
+when it updates.
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw=hairline, fill=panel, rounded corners=2.5pt, line width=0.5pt,
+    text width=4.4cm, inner sep=7pt, align=left, anchor=north},
+  arrow/.style={-{Latex[length=4pt]}, outline, line width=0.7pt}]
+  \node[box] (l) at (0,0) {{\medium The logger}\\[-1pt]{\scriptsize\color{muted}runs inside your job}\\[3pt]
+    \footnotesize Looks inside the model, measures the machine every 15
+    seconds, watches for training going wrong, measures field errors.};
+  \node[box] (s) at (5.5,0) {{\medium The server}\\[-1pt]{\scriptsize\color{muted}keeps your runs}\\[3pt]
+    \footnotesize Stores everything, shortens long curves, notices when a
+    job goes silent, sends the time-limit alert.};
+  \node[box] (a) at (11,0) {{\medium The app}\\[-1pt]{\scriptsize\color{muted}on your phone or computer}\\[3pt]
+    \footnotesize Works out progress, time left, cost, whether the loss is
+    still falling, and advice on resources.};
+  \draw[arrow] ([yshift=-0.75cm]l.north east) -- ([yshift=-0.75cm]s.north west);
+  \draw[arrow] ([yshift=-0.75cm]s.north east) -- ([yshift=-0.75cm]a.north west);
+\end{tikzpicture}
+\end{center}
+
+\subsection*{Three things worth knowing first}
+
+\begin{enumerate}[leftmargin=1.4em]
+\item \textbf{Curves are never smoothed.} If you see a spike, it really
+  happened. Long curves are shortened for display, but in a way that never
+  hides a spike (section~\ref{sec:curves}).
+\item \textbf{Times and costs are for the current job.} A long run is often
+  split over several Slurm jobs, each picking up from a checkpoint. Each new
+  job starts its own clock, so “elapsed”, “time left” and “cost” describe
+  the job that is running now. Earlier jobs are listed on the Jobs card.
+\item \textbf{Times update every 10 seconds}, even when no new data arrives.
+\end{enumerate}
+
+\begin{tcolorbox}[appcard, before skip=0.8em]
+{\medium\small The few symbols this guide uses}\par\vspace{4pt}
+\renewcommand{\arraystretch}{1.3}\footnotesize
+\begin{tabularx}{\linewidth}{@{}>{\centering\arraybackslash}p{1.1cm}X>{\centering\arraybackslash}p{1.6cm}X@{}}
+$s$ & the step the run has reached &
+$S$ & the total number of steps planned (\code{total\_steps}) \\
+$s_0$ & the step where the current job started (0 if there was only one job) &
+$E$ & how long the current job has been running \\
+$R$ & the estimated time left &
+$t$, $t_{\mathrm{end}}$ & a simulation's simulated time, and the time it should reach \\
+\end{tabularx}
+\end{tcolorbox}
+
+% ================================================================ curves
+\section{Curves}\label{sec:curves}
+
+\lead{A run can log millions of points, but a chart is only a few hundred
+pixels wide. So Soliton draws fewer points, chosen so that nothing
+important goes missing.}
+
+The server sends at most \textbf{1,000 points} per curve, each line on a
+chart draws at most \textbf{300}, and the small curves on the runs list use
+\textbf{60}.
+
+The obvious way to shorten a curve, keeping every 100th point, would be
+risky: a single spike, or a single NaN, could fall between two kept points
+and disappear. So Soliton does something safer. It splits the curve into
+short stretches and, from each stretch, keeps its \textbf{lowest} and its
+\textbf{highest} point. The very first and last points are always kept, and
+a NaN always counts as a highest point, so it is never dropped.
+
+\side[0.5]{\figThinning}{%
+\textbf{What this means for you.} The lowest loss you read off a chart is
+the lowest the run ever logged. The top of a spike is its real height.
+Only the wiggles \emph{between} the kept points are simplified.\par\medskip
+\note{Here 120 logged points (grey) become 22 (crimson): 10 stretches of 12
+points, each keeping its lowest and highest, plus the first and last. The
+spike on the right survives.}}
+
+\where{In numbers: to go from $n$ points down to at most $M$, the points
+between the first and last are cut into $(M-2)/2$ stretches of equal
+length.}
+
+The same method is used when you shorten (“thin”) an ended run on the
+server to save space, so the run looks the same in the app afterwards.
+
+% ================================================================ runs list
+\section{The runs list}
+
+\lead{Each card answers two questions at a glance: how is this run doing,
+and is it still improving?}
+
+\side{\figRunCard}{%
+\mk{1} \textbf{The big number} is the latest training loss. If you sort the
+list by another metric, it shows that metric instead.\par\smallskip
+\mk{2} \textbf{The change} tells you whether the loss is still going down.\par\smallskip
+\mk{3} \textbf{The small curve} is the whole training loss.\par\smallskip
+\mk{4} \textbf{Epoch and time}: how far along the run is, and how long the
+current job has been running.\par\smallskip
+\mk{5} \textbf{The bar} fills up as the run progresses (only for live runs
+that said how many steps they would take).}
+
+\subsection{Is it still improving? (↓ 0.081)}
+
+The app compares the latest loss with the loss about a tenth of the way back
+along the small curve. If the loss went down, you see a green ↓ and how much
+it fell; if it went up, a red ↑. A change smaller than 0.1\% of the loss is
+not shown, and neither is the change on crashed runs.
+
+\[
+  \Delta = y_n - y_{n-k}, \qquad k = n/10 \text{ (rounded down, at least 1)}
+\]
+\where{where $y_1,\dots,y_n$ are the $n$ points of the small curve, so $y_n$
+is the latest loss and $y_{n-k}$ the one $k$ points earlier.}
+
+\begin{example}
+The small curve has $n = 60$ points, so $k = 6$. The latest loss, 0.585, is
+compared with the loss 6 points earlier, 0.666. The difference is
+$0.585 - 0.666 = -0.081$: the card shows ↓ 0.081, so the run is still
+improving.
+\end{example}
+
+\subsection{How far along is it? (the bar)}
+
+The bar shows the share of steps done: $s/S$. At step 30,000 of 50,000 it is
+60\% full. For a simulation, it is the share of simulated time done,
+$t/t_{\mathrm{end}}$.
+
+\subsection{Sorting by a metric}
+
+When you sort by a loss or an error, each run is ranked by the
+\emph{lowest} value it ever logged. When you sort by accuracy, each run is
+ranked by its \emph{latest} value, highest first. Crashed runs, and runs
+that never logged the metric, go to the end.
+
+% ================================================================ overview
+\section{A run's Overview}
+
+\lead{The Overview is a run's summary page. It tells you how far along the
+run is, when it should finish, what it costs, whether anything is going
+wrong, and, once it has ended, whether it asked for the right resources.}
+
+\figOverviewTiles
+
+\subsection{How long is left?}
+
+The app assumes the run will keep going at the speed it has had so far.
+It works out the time per step up to now, and multiplies it by the number
+of steps still to do:
+\[
+  R \;=\; \frac{E}{\,s - s_0\,}\ \times\ (S - s)
+  \;=\; \text{time per step so far} \times \text{steps left}.
+\]
+\where{where $E$ is how long the current job has run, $s - s_0$ the steps it
+has done, and $S - s$ the steps left.}
+
+The steps are counted from where the current job started ($s_0$), not from
+zero. A job that picked up at step 20,000 is judged on its own speed, not
+given credit for steps an earlier job did. \textbf{Finishes} is simply now
+plus the time left.
+
+\begin{example}
+The run is at step 30,000 of 50,000, in its first job, which has run for
+5h 02m (302 minutes). That is $302/30{,}000 \approx 0.010$ minutes per step.
+With 20,000 steps left: $0.010 \times 20{,}000 \approx 201$ minutes, shown as
+\textasciitilde 3h 21m.
+\end{example}
+
+\begin{goodtoknow}
+The speed is the average over the whole job, not the last few minutes. At
+the start of a job it still includes the setup time (loading data,
+compiling), so the first estimates are too long and then improve. If the run
+later speeds up or slows down, the estimate takes a while to catch up.
+
+\textbf{For Slurm jobs}, a warning appears if the run is expected to finish
+after the job's \textbf{time limit}, since Slurm would stop it first.
+\textbf{Queue wait} is how long the job waited before Slurm started it.
+\end{goodtoknow}
+
+\subsection{What does it cost?}
+
+The cost is an estimate: a price per hour, times the hours.
+\[
+  \text{Cost so far} = P \times E, \qquad
+  \text{Expected total} = P \times (E + R)
+\]
+\where{where $P$ is the price per hour, $E$ the time so far and $R$ the time left.}
+
+The price per hour $P$ is the first of these that applies:
+\begin{enumerate}[leftmargin=1.4em]
+\item the \code{price\_per\_hour} you gave when starting the run;
+\item otherwise, a typical cloud price for each GPU the job uses, added up:
+  B200 \$7, H200 \$5, H100 \$4, A100 and V100 \$2.50, L40S \$1.50, L40
+  \$1.20, A10G \$1, L4, A10 and A6000 \$0.80, A40 \$0.60, RTX 4090 \$0.50,
+  T4 and A5000 \$0.40, RTX 3090 and A4000 \$0.30 an hour (a GPU not on
+  this list means no estimate);
+\item otherwise, without a GPU, \$0.05 per CPU core per hour.
+\end{enumerate}
+
+\begin{example}
+The job runs on one H100, so $P$ = \$4 an hour. After 5.03 hours it has
+cost about $4 \times 5.03 \approx \$20$. With 3.35 hours to go, the expected
+total is about $4 \times (5.03 + 3.35) \approx \$34$. Costs are rounded to
+two significant figures and marked “≈”.
+\end{example}
+
+\begin{goodtoknow}
+On a university cluster you may not pay by the hour, but the figure still
+gives a sense of scale. Like the time, it covers the current job only.
+\end{goodtoknow}
+
+\subsection{Is training going wrong?}
+
+\side[0.5]{\figHealth}{%
+While your script runs, the logger watches for three common signs of
+trouble. When it sees one, a warning appears at the top of the Overview
+(and as an alert) with advice on what usually helps. Each warning appears
+at most once per job. Set \code{SOLITON\_HEALTH=0} to turn the checks
+off.\par\medskip
+\note{The pale line is the loss as logged. The dark line is the same loss
+smoothed (see below). The warning fires at the red dot, where the smoothed
+loss reaches ten times its lowest point.}}
+
+\textbf{The loss became NaN.} A metric with “loss” in its name became NaN or
+infinite. Training has broken; often the learning rate is too high, or
+something was divided by zero.
+
+\textbf{The loss is climbing back up.} The training loss rose a long way
+after falling. Losses are noisy, and one bad batch shouldn't raise an
+alarm, so the logger first smooths the loss: at each point it takes the
+\emph{median} of the last 9 values (a median, unlike an average, ignores
+the odd spike). It then compares that smoothed loss with its lowest point
+so far, and with where it started. After at least 30 values, it warns when
+either
+\begin{itemize}
+\item the smoothed loss is \textbf{10 times its lowest point} (and not tiny:
+  at least 5\% of the starting loss), or
+\item the loss had \textbf{halved} at some point, and is now \textbf{back up
+  to where it started}.
+\end{itemize}
+\where{Only training losses are checked: names starting with \code{val},
+\code{test} or \code{eval} are skipped, and so are losses that can be zero
+or negative.}
+
+\begin{example}
+In the chart, the smoothed loss is lowest at 0.129 (around value 93). Ten
+times that is 1.29. The smoothed loss passes 1.29 at value 127, where it
+reaches 1.39, and the warning appears.
+\end{example}
+
+\textbf{The gradients blew up.} This needs a metric whose name ends in
+\code{grad\_norm}; log your gradient norm as \code{optim/grad\_norm}. The
+logger learns its usual size, the median of its last 50 normal values. A
+value that is NaN, infinite or \textbf{more than 10 times the usual size}
+counts as abnormal, and \textbf{5 abnormal values in a row} raise the
+warning. Abnormal values are left out of the “usual size”, so a blow-up
+can't make itself look normal.
+
+\begin{goodtoknow}
+The checks are deliberately lenient, to avoid false alarms. A loss that is
+meant to go up for a while (a curriculum, a learning-rate restart) can
+still trigger one.
+\end{goodtoknow}
+
+\subsection{Did the job ask for the right resources?}
+
+\side[0.5]{\figResources}{%
+When a Slurm job ends, this card compares what it \emph{used} with what it
+\emph{asked for}, and suggests the \code{sbatch} options for next time.\par\medskip
+Asking for too little gets a job killed. Asking for far too much makes it
+wait longer in the queue. The suggestions aim in between, with a safety
+margin.\par\medskip
+\note{Usage is measured every 15 seconds. “Peak” is the highest
+measurement and “average” the mean of all of them. A spike shorter than 15
+seconds can slip between two measurements, which is one more reason for the
+margin.}}
+
+\textbf{Memory.} The suggested memory is the peak plus a quarter, plus 1~GB,
+rounded up to a whole number of GB (above 16~GB, rounded up to a multiple of
+4~GB). It is suggested when the job used less than half of what it asked for
+and the suggestion saves at least 4~GB. If the job used more than 90\% of its
+memory, the card warns instead that it nearly ran out, and suggests asking
+for more.
+\[
+  \text{memory to ask for} = \lceil 1.25 \times \text{peak} + 1\ \text{GB}\rceil
+\]
+\where{where $\lceil\cdot\rceil$ means “rounded up”.}
+
+\textbf{CPUs.} The card shows how many cores were busy on average and at the
+busiest moment. It suggests the busiest number plus a quarter, rounded up, if
+the job had at least 2 cores and that is half of them or fewer.
+
+\textbf{GPUs.} A GPU that was busy less than 5\% of the time was idle: if some
+(but not all) GPUs were idle, the card suggests asking for fewer. If the GPUs
+were busy less than 30\% of the time on average, they were mostly waiting,
+often for data to load. If the GPU's memory peaked under 30\% of a card with
+40~GB or more, a smaller GPU would do.
+
+\textbf{Time.} If the job used more than 90\% of its time limit, the card
+warns that it finished with little to spare. Otherwise it suggests the run
+time plus 30\%, plus 15 minutes, rounded up to the next quarter hour, if that
+is under 60\% of the old limit.
+
+\begin{example}
+\textbf{Memory}: the peak was 9.8~GB of 32. $1.25 \times 9.8 + 1 = 13.25$,
+rounded up to 14~GB, which saves 18~GB: \code{--mem=14G}.\par
+\textbf{CPUs}: at most 3 of the 8 cores were busy. $1.25 \times 3 = 3.75$,
+rounded up to 4, which is half of 8: \code{-c 4}.\par
+\textbf{GPU}: busy 88\% of the time, memory at 39\%: nothing to change.\par
+\textbf{Time}: 2h 05m (125 minutes) of an 8-hour limit.
+$1.3 \times 125 + 15 = 177.5$ minutes, rounded up to 3 hours, which is under
+60\% of 8 hours: \code{--time=03:00:00}.
+\end{example}
+
+\subsection{Speed and jobs}
+
+If you log \code{perf/inference\_s} (your model's time per sample) and
+\code{perf/solver\_s} (the classical solver's), the Overview shows the
+\textbf{speed-up}: the solver's time divided by the model's, that is, how
+many times faster the model is.
+
+For a run continued over several jobs, the \textbf{Jobs} card lists each
+job: its Slurm id, how long it waited in the queue, how long it ran, which
+steps it covered, and how it ended.
+
+% ================================================================ metrics
+\section{Metrics}
+
+\lead{The Metrics tab draws everything your script logged, against the
+step.}
+
+\side[0.5]{\figLoss}{%
+Each chart shows your data as logged, shortened as described in
+section~\ref{sec:curves} and never smoothed.\par\medskip
+The number in the corner is the \textbf{latest value of the first line}
+(here, the training loss).\par\medskip
+A \textbf{dashed line} marks where each new job took over a continued run
+(“job 2”, “job 3”), so a jump there is easy to explain.\par\medskip
+A NaN or infinite value leaves a \textbf{gap} in the line. On a log scale,
+so do zeros and negative values, which a log scale can't show.}
+
+\textbf{Plotting against epochs.} If the run said both how many steps and
+how many epochs it would take, you can switch the x axis to epochs. Each
+step is converted by assuming every epoch has the same number of steps:
+\[
+  \text{epoch} = \text{step} \times \frac{\text{total epochs}}{\text{total steps}}.
+\]
+
+\textbf{Two kinds of gradient norm.} \emph{Gradient norm (global)} is the
+one your script logs as \code{optim/grad\_norm}. \emph{Gradient norm by
+layer} is measured by the logger for each layer of the model (next section).
+It shows each layer's latest value as a bar; a NaN or infinite value shows
+as a full-height red bar.
+
+% ================================================================ layers
+\section{Layers}
+
+\lead{If you call \code{run.watch(model)}, the logger looks inside the
+network: what each layer outputs, and how big its gradients are. This is
+where you spot dead units and vanishing or exploding gradients.}
+
+\side[0.5]{\figLayer}{%
+\mk{1} \textbf{Dead units}: the share of the layer's units that output
+nothing at all. The badge turns red above 20\%.\par\smallskip
+\mk{2} \textbf{Activations}: how the layer's output values are spread out.
+Exact zeros are counted separately.\par\smallskip
+\mk{3} \textbf{Grad norm}: the size of the layer's gradient, and how it has
+changed during training.}
+
+\textbf{When the logger measures.} Every 100th training step (you can change
+this with \code{every=}), it records the output of every layer that has its
+own weights (linear, convolution, normalization and embedding layers; at
+most 64 of them, spread across the model). It looks at the whole batch going
+through. Evaluation is never measured. The results are sent with your next
+\code{run.log}.
+
+\subsection{Average and spread of the outputs}
+
+The \textbf{mean} is the average of all the numbers the layer output for the
+batch, and the \textbf{std} (standard deviation) is how widely they vary
+around that average. In a healthy network, both stay in a steady range. A
+spread that shrinks towards zero deep in the network, or grows without
+limit, is a warning sign. If a single output is NaN, both become NaN, on
+purpose, so you notice.
+\[
+  \text{mean } \mu = \frac1n\sum_{i=1}^{n} a_i, \qquad
+  \text{std } \sigma = \sqrt{\frac1n\sum_{i=1}^{n} (a_i - \mu)^2}
+\]
+\where{where $a_1, \dots, a_n$ are all the numbers in the layer's output for
+the batch.}
+
+\subsection{The histogram}
+
+The bars show how many outputs fall in each of 32 equal ranges, from the
+smallest to the largest value. Exact zeros are left out of the bars (after a
+ReLU there are often a lot of them) and reported as a percentage instead:
+“12.5\% zero” means one output in eight was exactly zero.
+
+\subsection{Dead units}
+
+A \emph{unit} is one channel of a convolution layer, or one output of a
+linear layer. A unit is \textbf{dead} when it output exactly zero for every
+example in the batch: it contributes nothing, and after a ReLU it may never
+recover. The badge shows the share of dead units. At 24\%, the layer has lost
+about a quarter of its capacity.
+
+\begin{goodtoknow}
+This describes the most recent measured batch only, not all of training. A
+unit that was silent on that batch may be active on others.
+\end{goodtoknow}
+
+\subsection{Gradient norm}
+
+The gradient norm says how strongly training is pushing on the layer's
+weights: the bigger it is, the bigger the next update. It combines the
+gradients of all the layer's own weights and biases into one number (the
+square root of the sum of their squares).
+\[
+  \lVert g\rVert = \sqrt{\textstyle\sum_j g_j^2}
+\]
+\where{where $g_j$ is the gradient of the loss with respect to the layer's
+$j$-th weight or bias.}
+
+Compare layers to read it. Gradient norms that get smaller and smaller
+towards the input mean \emph{vanishing} gradients: the early layers barely
+learn. Norms that become huge mean \emph{exploding} gradients.
+
+\begin{goodtoknow}
+Gradients are read when you call \code{run.log}. If you clip them before
+that, you see the clipped values. If you have already cleared them
+(\code{zero\_grad()}), there is nothing to read and that point is skipped.
+\end{goodtoknow}
+
+\textbf{Architecture.} The Overview also lists the model's parts, each with
+its number of parameters (including the parts inside it) and a bar for its
+share of the whole model. Weights shared between parts are counted in each.
+
+% ================================================================ system
+\section{System}\label{sec:system}
+
+\lead{The System tab shows how hard the job worked the machine: its CPUs,
+its memory and its GPUs.}
+
+\side[0.5]{\figGPU\figMemory}{%
+\textbf{How it is measured.} Every 15 seconds the logger measures the job's
+CPU, memory and GPU use, and records it \emph{at the step training had
+reached}. So these charts have steps on the x axis, like the Metrics
+charts, and line up with them.\par\medskip
+Here, the regular dips in GPU use (and bumps in memory) are evaluations:
+the GPUs wait while the script evaluates.\par\medskip
+The memory chart goes up to the job's limit, so you see at once how close
+it came.}
+
+\textbf{CPU} is how busy the cores the job was given were. 100\% means all
+of them were busy all the time; 50\% on 8 cores is about 4 busy cores. It
+counts every process in the job, including data-loading workers.
+\[
+  \text{CPU\%} = 100 \times \frac{\text{CPU time used}}{\text{time passed} \times \text{number of cores}}
+\]
+\where{measured over the 15 seconds since the previous measurement.}
+
+\textbf{Memory} is what the whole job is using, as Slurm counts it: the
+number that gets the job killed if it goes over \code{--mem}. (Technically:
+the job's memory use minus the file cache it can hand back.) GB here are
+$1024^3$ bytes.
+
+\textbf{GPU use} is the share of time the GPU was running something. It is
+\emph{not} how hard the GPU was working: a small task running all the time
+shows 100\%. Low GPU use means the GPU was waiting, usually for data. The
+“GPU use” tile averages all the job's GPUs; “GPU memory” adds them up. These
+come from \code{nvidia-smi}, so only NVIDIA GPUs are shown.
+
+% ================================================================ simulations
+\section{Simulations}
+
+\lead{A simulation's progress is measured in simulated time $t$, and its
+Diagnostics tab is where you check that the physics stays sound.}
+
+\side[0.5]{\figSimCard}{%
+\mk{1} \textbf{Simulated time}, the time it should reach, and the time left.\par\smallskip
+\mk{2} The value you chose to \textbf{follow} on the card (\code{monitor=}).\par\smallskip
+\mk{3} \textbf{Progress}: the share of simulated time done (62\% here).}
+
+\textbf{Time left} works as for training, with simulated time in place of
+steps: the time per unit of simulated time so far, times what is left.
+\[
+  R = \frac{E}{\,t - t_0\,} \times (t_{\mathrm{end}} - t)
+\]
+\where{where $t_0$ is the simulated time at which the current job started.}
+The Overview also shows the \textbf{rate}: simulated time covered per hour.
+
+\begin{example}
+The simulation is at $t = 6.2$ of 10, after 1h 55m (115 minutes) in its
+first job. It has covered 6.2 in 115 minutes, and has 3.8 to go:
+$115 \times 3.8 / 6.2 \approx 70$ minutes, \textasciitilde 1h 10m. Its rate is
+$6.2$ in $1.92$ hours, about 3.2 per hour.
+\end{example}
+
+\side[0.5]{\figEnergy\figCFL}{%
+\textbf{Drift} (“−1.2\% since the start”). Each Diagnostics chart says how
+far its value has moved since the start, as a percentage of where it
+started. For something your simulation should conserve, like mass or energy,
+this is the error that has built up: here the energy has lost 1.2\%. For
+anything else, it is simply how much the value changed.\par\medskip
+\textbf{CFL limit.} If you gave a \code{cfl\_limit}, the chart of the value
+named \code{cfl} shows it as a red line. It is only drawn: nothing warns you
+when the line is crossed.}
+
+\[
+  \text{drift} = \frac{\text{latest value} - \text{first value}}{|\text{first value}|}
+\]
+
+\textbf{“Diverged at $t$ = …”} A simulation is marked as diverged as soon as
+any value it logs (including the time and the time step), or any field, is
+NaN or infinite. The $t$ shown is the last valid one. Only NaN and infinity
+count: a value that grows fast but stays finite doesn't. The run is marked
+crashed, and stopped only if you asked for that (\code{stop\_on\_divergence}).
+
+\begin{goodtoknow}
+The rate per hour divides \emph{all} the simulated time so far by the
+\emph{current} job's running time. After a simulation is continued in a new
+job, it therefore looks faster than it really is. The time left is not
+affected.
+\end{goodtoknow}
+
+% ================================================================ fields
+\section{Fields}
+
+\lead{For fields (a velocity, a vorticity, a temperature), the app shows
+maps. If you logged the true field too, it shows how far the prediction is
+from it.}
+
+\begin{center}\begin{minipage}{0.7\linewidth}
+\figFields
+\shot{Fields}{A predicted field, the true field on the same colour scale, and the difference between them.}
+\end{minipage}\end{center}
+
+\subsection{Reading the maps}
+
+The prediction and the truth share \textbf{one colour scale}, from the lowest
+to the highest value of either, so the same colour means the same value on
+both maps (and in every frame of a rollout). The \textbf{Error} map shows
+prediction minus truth, centred on zero: white means right, red too high,
+blue too low.
+
+\subsection{How close is the prediction?}
+
+\textbf{Relative L2} compares the size of the error with the size of the
+field. 6.0\% means the error is 6\% as large as the field itself, whatever
+its units. It is the usual single-number summary.
+
+\textbf{RMSE} (root mean square error) is a typical error at one point, in
+the field's own units. \textbf{Max error} is the error at the worst point.
+\[
+  \text{Relative L2} = \frac{\lVert p - y\rVert}{\lVert y\rVert}, \qquad
+  \text{RMSE} = \sqrt{\frac1n\sum_i (p_i - y_i)^2}, \qquad
+  \text{Max error} = \max_i |p_i - y_i|
+\]
+\where{where $p$ is the prediction, $y$ the truth, $n$ the number of points,
+and $\lVert v\rVert = \sqrt{\sum_i v_i^2}$ the overall size of a field.}
+
+All three are computed by the logger on the full-resolution fields, before
+anything is shrunk for display, ignoring points that are NaN.
+
+\subsection{What is sent to the app}
+
+A full field can be very large, so the logger sends a smaller copy for
+display: it averages neighbouring points together until the field is at most
+\textbf{128 points on a side} (64 × 64 here, from 128 × 128), and keeps at
+most 64 frames of a rollout. Values are stored with about five significant
+digits (in 16 bits), far finer than a colour map can show.
+
+\subsection{The energy spectrum}
+
+\side[0.5]{\figSpectrum}{%
+The spectrum shows how the field's energy is shared between large and small
+structures: large ones on the left, fine detail on the right. A model that
+blurs fine detail has a spectrum that drops too early on the right, compared
+with the truth's.\par\medskip
+\note{The spectrum of the true field above: its energy falls off steadily
+towards small scales.}}
+
+\where{How it is computed: on the latest frame at full resolution, after
+removing the average, the field is broken into waves (a Fourier transform),
+and the energy of all waves of the same size $k$ is added up. Beyond 64
+sizes, neighbouring sizes are grouped.}
+
+\textbf{Along a rollout}, the app also plots each frame's average, average
+of the squares (energy-like), and minimum: quick checks of conservation and
+positivity. \textbf{Over a validation set}, it shows each sample's relative
+L2, summed up by the median, the value 90\% of samples are under, and the
+worst sample.
+
+% ================================================================ data
+\section{Data}
+
+\lead{Registered datasets show what they contain, without opening them.}
+
+\textbf{Samples and shape} come from the largest array in the largest file:
+its first dimension is the number of samples, and the rest is the shape of
+one sample. (If you gave the sizes of your splits, the samples are their
+total.) \textbf{Size} is the size of the file, or of everything in the
+folder. Each variable's \textbf{range} is its smallest to largest value in
+the first 64 samples: a quick look, not the whole dataset. The
+\textbf{fingerprint} is a short code made from each file's name, size and
+date: if it changes, the files changed.
+
+% ================================================================ statuses
+\section{Statuses and alerts}
+
+\lead{A run is \chip{queued}{Queued}, \chip{live}{Live},
+\chip{muted}{Finished} or \chip{accent}{Crashed}. Here is how it moves
+between them, and when Soliton alerts you.}
+
+\side[0.5]{\figQueue}{%
+\textbf{Queued.} A job you submitted with \code{soliton sbatch} appears
+here before it starts. \textbf{Waiting} counts up from the moment you
+submitted it.\par\medskip
+\textbf{Expected start} and \textbf{Waiting for} are what Slurm said the
+last time Soliton asked (when you ran \code{soliton sbatch} or
+\code{soliton queue}, or when another of your jobs started). They don't
+refresh on their own. Slurm often gives no estimate until a job is near the
+front of the queue (“Not estimated”).}
+
+\textbf{Lost contact.} The server checks every 30 seconds. If a live run
+has sent \emph{nothing at all} for \textbf{10 minutes}, it is marked crashed
+with “Lost contact”: the job was probably killed (for example, it ran out of
+memory, or its node failed) or lost its network. Any data counts, including
+the machine measurements sent every 15 seconds. If data arrives later, the
+run turns live again. If the silence began at the job's Slurm time limit, it
+says “Stopped by its Slurm time limit” instead.
+
+\textbf{Time-limit alert.} While a Slurm job runs, the server checks
+whether it will finish before its time limit, using the time-left estimate
+from the Overview. To avoid false alarms from a slow start, it waits until
+the job has run for at least \textbf{10 minutes} and done at least
+\textbf{2\%} of its steps, and it allows \textbf{5 minutes} of margin.
+It alerts you once per job, early enough to save a checkpoint and continue
+in a new job.
+
+% ================================================================ elsewhere
+\section{Elsewhere}
+
+\side[0.5]{\figSweep}{%
+\textbf{Sweep} compares a project's runs over two hyperparameters. Each run
+is summed up by the lowest value it reached on the chosen metric (or its
+latest, for \code{perf/*} timings). Each cell shows the best run with those
+two settings: the brightest cell is the best, and the best of all is
+outlined. Here, a learning rate of $3\cdot10^{-4}$ with batches of 64 did
+best.}
+
+\side[0.5]{\figCompare}{%
+\textbf{Compare} puts up to six runs side by side. Each run's best
+validation loss is the lowest it logged, and its best accuracy the highest.
+“Settings that differ” lists only the hyperparameters that aren't the same
+in every run, plus the code version (“—” means a run didn't set it). Fields
+from different runs share one colour scale, so you can compare them by eye.}
+
+\side[0.5]{\figStorage}{%
+\textbf{Storage} (Settings → Storage) estimates how much space each run takes
+on the server, roughly 100 bytes per curve point plus the stored layer
+measurements, fields, pictures and output. \textbf{Thinning} an ended run
+keeps 1,000 points per curve and the latest field and picture: it looks the
+same in the app and takes a fraction of the space. “Give back” then returns
+the freed space to the disk.}
+
+\textbf{The farm} shows finished runs as animals, sized by their model's
+number of parameters. Models up to about 400,000 parameters get the smallest
+animal, models of 400 million or more the biggest, and sizes in between grow
+steadily (on a log scale). Live runs are eggs that hatch when they finish.
+
+\end{document}
