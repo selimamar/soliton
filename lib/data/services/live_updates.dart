@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -19,6 +20,11 @@ abstract interface class LiveSocket {
 typedef LiveSocketConnector = Future<LiveSocket> Function(Uri uri);
 
 final liveSocketConnectorProvider = Provider<LiveSocketConnector>((ref) => _connectWebSocket);
+
+/// The time of day, for how long the app was away (tests set it). Timers
+/// can't tell: a phone suspends a backgrounded app, and a sleeping laptop
+/// stops the clock they run on.
+final wallClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
 Future<LiveSocket> _connectWebSocket(Uri uri) async {
   final channel = WebSocketChannel.connect(uri);
@@ -105,8 +111,13 @@ class RunAlerts extends Notifier<RunAlert?> {
 /// The server pushes a message for every change to a run; the affected
 /// providers are invalidated (at most every [refreshDelay], so a busy run
 /// doesn't refetch on every batch) and screens update by themselves.
-/// Reconnects with backoff when a connection drops. The status is live once
-/// every connection is, and rejected if any server rejects its token.
+/// Reconnects with backoff when a connection drops. A connection can also
+/// die without closing (the computer slept, the network changed): the
+/// server pings every 25 s when it has nothing to say, so one silent for
+/// [silenceLimit], or for a while when the app comes back to the screen, is
+/// replaced. After a reconnect everything is refreshed, as changes may have
+/// been missed. The status is live once every connection is, and rejected
+/// if any server rejects its token.
 final liveUpdatesProvider = NotifierProvider<LiveUpdates, LiveStatus>(LiveUpdates.new);
 
 /// One server's connection: its socket, its retries, and the prefix its runs'
@@ -119,6 +130,15 @@ class _Link {
   LiveSocket? socket;
   StreamSubscription<String>? subscription;
   Timer? retryTimer;
+
+  /// Runs out when the server has been silent too long.
+  Timer? silenceTimer;
+
+  /// When the server was last heard from (the wall clock).
+  DateTime? lastHeard;
+
+  /// Bumped at each new attempt, so a replaced socket is ignored.
+  var epoch = 0;
   var attempt = 0;
   var wasLive = false;
   var status = LiveStatus.connecting;
@@ -126,6 +146,8 @@ class _Link {
   String id(String raw) => prefix == null ? raw : '$prefix~$raw';
 
   void close() {
+    silenceTimer?.cancel();
+    silenceTimer = null;
     subscription?.cancel().ignore();
     subscription = null;
     socket?.close();
@@ -135,6 +157,14 @@ class _Link {
 
 class LiveUpdates extends Notifier<LiveStatus> {
   static const refreshDelay = Duration(milliseconds: 750);
+
+  /// No message for this long (the server pings every 25 s): the
+  /// connection is gone, even if it never said so.
+  static const silenceLimit = Duration(seconds: 60);
+
+  /// Back on screen after this long without a message, the connection is
+  /// replaced at once rather than waiting out [silenceLimit].
+  static const awayLimit = Duration(seconds: 30);
 
   var _links = <_Link>[];
   Timer? _refreshTimer;
@@ -148,8 +178,12 @@ class LiveUpdates extends Notifier<LiveStatus> {
     final generation = ++_generation;
     final links = [for (final (prefix, connection) in connections) _Link(prefix, connection)];
     _links = links;
+    final lifecycle = links.isEmpty
+        ? null
+        : AppLifecycleListener(onShow: () => _checkAfterAway(links, generation));
     ref.onDispose(() {
       _generation++;
+      lifecycle?.dispose();
       for (final link in links) {
         link.retryTimer?.cancel();
         link.close();
@@ -164,6 +198,27 @@ class LiveUpdates extends Notifier<LiveStatus> {
     return LiveStatus.connecting;
   }
 
+  /// The app is back on screen: a connection that hasn't been heard from in
+  /// a while is likely dead (a suspended phone app, a laptop that slept),
+  /// and one waiting to retry tries now.
+  void _checkAfterAway(List<_Link> links, int generation) {
+    if (generation != _generation) return;
+    final now = ref.read(wallClockProvider)();
+    for (final link in links) {
+      if (link.status == LiveStatus.rejected) continue;
+      final heard = link.lastHeard;
+      final quiet = heard == null || now.difference(heard) > awayLimit;
+      if (link.retryTimer?.isActive ?? false) {
+        link.retryTimer!.cancel();
+        link.attempt = 0;
+        _open(link, generation);
+      } else if (link.socket != null && quiet) {
+        link.attempt = 0;
+        _replace(link, generation);
+      }
+    }
+  }
+
   /// The status of all connections together.
   void _update() {
     state = _links.any((l) => l.status == LiveStatus.rejected)
@@ -174,23 +229,45 @@ class LiveUpdates extends Notifier<LiveStatus> {
   }
 
   Future<void> _open(_Link link, int generation) async {
+    final epoch = ++link.epoch;
+    bool current() => generation == _generation && epoch == link.epoch;
     try {
       final socket = await ref.read(liveSocketConnectorProvider)(link.connection.liveUri);
-      if (generation != _generation) {
+      if (!current()) {
         socket.close();
         return;
       }
       link.socket = socket;
       link.subscription = socket.messages.listen(
-        (text) => _onMessage(link, text),
+        (text) {
+          _heard(link, generation);
+          _onMessage(link, text);
+        },
         onError: (Object _) => _lost(link, generation),
         onDone: () => _lost(link, generation),
         cancelOnError: true,
       );
+      _heard(link, generation);
       socket.send(jsonEncode({'type': 'auth', 'token': link.connection.token}));
     } catch (_) {
-      if (generation == _generation) _retryLater(link, generation);
+      if (current()) _retryLater(link, generation);
     }
+  }
+
+  /// Something came from the server (a ping counts): it is still there.
+  void _heard(_Link link, int generation) {
+    link.lastHeard = ref.read(wallClockProvider)();
+    link.silenceTimer?.cancel();
+    link.silenceTimer = Timer(silenceLimit, () => _replace(link, generation));
+  }
+
+  /// Drops a connection that went silent and opens a new one at once.
+  void _replace(_Link link, int generation) {
+    if (generation != _generation || link.status == LiveStatus.rejected) return;
+    link.close();
+    link.status = LiveStatus.connecting;
+    _update();
+    _open(link, generation);
   }
 
   void _lost(_Link link, int generation) {
@@ -219,8 +296,8 @@ class LiveUpdates extends Notifier<LiveStatus> {
     switch (message['type']) {
       case 'ready':
         link.attempt = 0;
-        // After a reconnect, changes may have been missed: refresh the list.
-        if (link.wasLive) _scheduleRefresh(list: true);
+        // After a reconnect, changes may have been missed: refresh it all.
+        if (link.wasLive) _refreshEverything();
         link.wasLive = true;
         link.status = LiveStatus.live;
         _update();
@@ -262,6 +339,30 @@ class LiveUpdates extends Notifier<LiveStatus> {
             ),
           );
     }
+  }
+
+  /// Everything live updates keep fresh, for every run shown (logged
+  /// field snapshots and pictures never change).
+  void _refreshEverything() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+    _changedRuns.clear();
+    _refreshList = false;
+    ref
+      ..invalidate(allRunsProvider)
+      ..invalidate(latestMetricsProvider)
+      ..invalidate(runProvider)
+      ..invalidate(runMetricsProvider)
+      ..invalidate(layerStatsProvider)
+      ..invalidate(layerGradNormsProvider)
+      ..invalidate(fieldsProvider)
+      ..invalidate(imagesProvider)
+      ..invalidate(evalsProvider)
+      ..invalidate(curvesProvider)
+      ..invalidate(runOutputProvider)
+      ..invalidate(datasetsProvider)
+      ..invalidate(datasetProvider)
+      ..invalidate(boardProvider);
   }
 
   void _scheduleRefresh({required bool list}) {

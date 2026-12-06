@@ -446,8 +446,11 @@ it: `jobId`, `submittedAt`, `startedAt`, `endedAt`, `status`, `message`,
 latest 10 training problems, newest first: `kind`, `step`, `message`, `at`)
 and `thinnedAt` / `thinnedTo` (when it was thinned out, and to how many points
 per curve; null if it keeps everything).
-The server sends `{"type": "ping"}` when idle, to keep proxies from closing
-the connection. Interactive API docs are at `/docs` while the server runs.
+The server sends `{"type": "ping"}` when idle (every 25 s), to keep proxies
+from closing the connection. The app takes 60 s without any message as a
+dead connection (one that never closed: the computer slept, the network
+changed), as it does 30 s when it comes back on screen, then reconnects and
+refreshes everything it shows. Interactive API docs are at `/docs` while the server runs.
 
 ## Database migrations
 
