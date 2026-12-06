@@ -122,7 +122,7 @@ the Apple Developer Program first. See
 
 ## 4. Every release after the first
 
-1. Raise `version` in `pubspec.yaml` (`0.3.0+3` now: the part after `+` is
+1. Raise `version` in `pubspec.yaml` (`0.3.3+6` now: the part after `+` is
    the build number, which must go up for Android to accept the update),
    and `appVersion` in `lib/app/constants.dart` to match (the version
    Settings shows; `test/app_version_test.dart` fails until they agree).
