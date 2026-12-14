@@ -53,6 +53,10 @@ flutter:
     - assets/fonts/OFL-spacegrotesk.txt
     - assets/fonts/OFL-stixtwotext.txt
     - assets/fonts/OFL-ibmplexmono.txt
+    # The agent skills (Settings → Agents), built from skills/ by
+    # tool/make_skill_zips.py.
+    - assets/skills/soliton-skill-claude.zip
+    - assets/skills/soliton-skill-chatgpt.zip
 
   # Bundled, so the app looks the same offline. Paper uses Inter, Source
   # Serif 4 and JetBrains Mono; Ink uses STIX Two Text; Lab uses IBM Plex

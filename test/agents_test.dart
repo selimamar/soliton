@@ -7,6 +7,7 @@ import 'package:soliton/data/api_run_repository.dart';
 import 'package:soliton/data/board_providers.dart';
 import 'package:soliton/data/board_repository.dart';
 import 'package:soliton/data/mock/mock_run_repository.dart';
+import 'package:soliton/data/services/backup_saver.dart';
 import 'package:soliton/data/services/server_connection.dart';
 import 'package:soliton/features/overview/run_tree.dart';
 import 'package:soliton/features/runs_list/run_groups.dart';
@@ -19,6 +20,7 @@ import 'package:soliton/shared/search.dart';
 import 'package:soliton/shared/widgets/agent_badge.dart';
 
 import 'fake_server.dart';
+import 'storage_test.dart' show FakeSaver;
 import 'test_app.dart';
 
 const claude = AgentInfo(provider: 'anthropic', name: 'Claude Code', project: 'fno-experiments');
@@ -336,6 +338,10 @@ void main() {
       await tester.tap(find.text('Agents'));
       await tester.pumpAndSettle();
       expect(locationOf(tester), '/settings/agents');
+      // Below the Skills card.
+      await tester.scrollUntilVisible(find.text('Gemini CLI'), 200, scrollable: visibleList());
+      await tester.ensureVisible(find.text('Gemini CLI'));
+      await tester.pumpAndSettle();
       expect(find.text('Claude Code'), findsOneWidget);
       expect(find.text('Codex'), findsOneWidget);
       expect(find.text('Gemini CLI'), findsOneWidget);
@@ -347,11 +353,50 @@ void main() {
         scrollable: visibleList(),
       );
       // A run that exists opens.
+      await tester.ensureVisible(
+        find.text('Wrote on fno-navier-stokes: Validation loss still falling at step 7,000.'),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(
         find.text('Wrote on fno-navier-stokes: Validation loss still falling at step 7,000.'),
       );
       await tester.pumpAndSettle();
       expect(find.text('Started by Claude Code'), findsOneWidget, reason: "the run's Overview");
+    });
+
+    testWidgets('the skills for Claude and ChatGPT download from Settings → Agents', (
+      tester,
+    ) async {
+      final saver = FakeSaver();
+      await tester.pumpWidget(buildApp(overrides: [backupSaverProvider.overrideWithValue(saver)]));
+      await tester.pumpAndSettle();
+      routerOf(tester).go('/settings/agents');
+      await tester.pumpAndSettle();
+      expect(find.text('Skills'), findsOneWidget);
+      expect(find.text('For Claude Code'), findsOneWidget);
+      expect(find.text('For Codex'), findsOneWidget);
+      expect(
+        find.text(
+          'mkdir -p ~/.agents/skills && unzip -o ~/Downloads/soliton-skill-chatgpt.zip '
+          '-d ~/.agents/skills',
+        ),
+        findsOneWidget,
+      );
+      for (final (index, name) in [
+        (0, 'soliton-skill-claude.zip'),
+        (1, 'soliton-skill-chatgpt.zip'),
+      ]) {
+        await tester.tap(find.text('Download').at(index));
+        // The zip comes from the app's assets: real time to read it.
+        for (var i = 0; i < 50 && !saver.saved.containsKey(name); i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(saver.types[name], 'application/zip');
+        expect(saver.saved[name]!.take(2), 'PK'.codeUnits, reason: 'a zip');
+        expect(find.text('Saved to Downloads as $name.'), findsOneWidget);
+      }
     });
 
     testWidgets('a new agent token is shown once, with how to connect the agent', (tester) async {
@@ -371,6 +416,10 @@ void main() {
         ),
       );
       await openApp(tester, '/settings/agents');
+      // Below the Skills card.
+      await tester.scrollUntilVisible(find.text('New agent token'), 200, scrollable: visibleList());
+      await tester.ensureVisible(find.text('New agent token'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('New agent token'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ChoiceChip, 'OpenAI'));
@@ -392,7 +441,14 @@ void main() {
       for (final text in tester.widgetList<SelectableText>(find.byType(SelectableText))) {
         if (text.data != secret) expect(text.data, isNot(contains(secret)));
       }
-      await tester.tap(find.byTooltip('Copy command').first);
+      for (final text in tester.widgetList<Text>(find.byType(Text))) {
+        expect(text.data ?? '', isNot(contains(secret)));
+      }
+      await tester.tap(
+        find
+            .descendant(of: find.byType(AlertDialog), matching: find.byTooltip('Copy command'))
+            .first,
+      );
       await tester.pump();
       expect(copied.last, 'soliton setup --agent --server <server address>');
       await tester.tap(find.text('Done'));
@@ -408,6 +464,14 @@ void main() {
 
     testWidgets('deleting a token asks first', (tester) async {
       await openApp(tester, '/settings/agents');
+      // Below the Skills card.
+      await tester.scrollUntilVisible(
+        find.byTooltip('Delete the token for Gemini CLI'),
+        200,
+        scrollable: visibleList(),
+      );
+      await tester.ensureVisible(find.byTooltip('Delete the token for Gemini CLI'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Delete the token for Gemini CLI'));
       await tester.pumpAndSettle();
       expect(find.text('Delete the token for Gemini CLI?'), findsOneWidget);

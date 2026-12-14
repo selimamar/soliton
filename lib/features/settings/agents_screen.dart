@@ -7,6 +7,7 @@ import '../../data/agent_providers.dart';
 import '../../data/agent_repository.dart';
 import '../../data/board_providers.dart';
 import '../../data/combined_run_repository.dart';
+import '../../data/services/backup_saver.dart';
 import '../../data/services/saved_servers.dart';
 import '../../models/agent.dart';
 import '../../models/run.dart';
@@ -47,13 +48,16 @@ class AgentsScreen extends ConsumerWidget {
           padding: centeredPadding(constraints.maxWidth, const EdgeInsets.all(16)),
           children: [
             Text(
-              'Give each coding agent its own token. With it, an agent can read your runs, data '
-              'and board; with agent access it can also write notes on runs, update board cards '
-              'and suggest runs to try. No agent token can delete anything.',
+              'Give your coding agent the Soliton skill, so it adds monitoring by itself, and '
+              'its own token: with it, an agent can read your runs, data and board; with agent '
+              'access it can also write notes on runs, update board cards and suggest runs to '
+              'try. No agent token can delete anything.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+            const SizedBox(height: 16),
+            const SkillsCard(),
             const SizedBox(height: 16),
             if (places.isEmpty) const Text('Connect a server to give agents a token.'),
             for (final place in places) ...[
@@ -65,6 +69,115 @@ class AgentsScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+/// A skill to download: who it is for, its file in the app, and where the
+/// agent looks for skills.
+typedef AgentSkill = ({String title, String agent, String asset, String folder});
+
+/// The skills the app carries (assets/skills, built from the repository's
+/// skills/ by tool/make_skill_zips.py). Each zip holds a `soliton/` folder.
+const agentSkills = <AgentSkill>[
+  (
+    title: 'Claude',
+    agent: 'Claude Code',
+    asset: 'assets/skills/soliton-skill-claude.zip',
+    folder: '~/.claude/skills',
+  ),
+  (
+    title: 'ChatGPT',
+    agent: 'Codex',
+    asset: 'assets/skills/soliton-skill-chatgpt.zip',
+    folder: '~/.agents/skills',
+  ),
+];
+
+/// Settings → Agents → Skills: the Soliton skill for Claude and for ChatGPT
+/// (Codex), to download and unzip into the agent's skills folder. With it,
+/// the agent adds monitoring by itself; no server or token needed.
+class SkillsCard extends ConsumerWidget {
+  const SkillsCard({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return SectionCard(
+      title: 'Skills',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'With the Soliton skill, your agent adds monitoring by itself whenever it writes or '
+            'submits a computation, checks it with soliton doctor, and reads runs back. Download '
+            'it, then unzip it into the agent\'s skills folder and restart the agent.',
+            style: theme.textTheme.bodySmall,
+          ),
+          for (final skill in agentSkills) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(skill.title, style: theme.textTheme.titleSmall),
+                      Text('For ${skill.agent}', style: muted),
+                    ],
+                  ),
+                ),
+                Builder(
+                  builder: (button) => FilledButton.tonalIcon(
+                    icon: const Icon(Icons.download_outlined, size: 18),
+                    label: const Text('Download'),
+                    onPressed: () => _download(button, ref, skill),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            CommandBox(
+              'mkdir -p ${skill.folder} && unzip -o ~/Downloads/${_fileName(skill)} '
+              '-d ${skill.folder}',
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            'Saved somewhere else than Downloads? Change the path. The board, notes on runs and '
+            'suggested runs also need an agent token and soliton mcp, below.',
+            style: muted,
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _fileName(AgentSkill skill) => skill.asset.split('/').last;
+
+  Future<void> _download(BuildContext context, WidgetRef ref, AgentSkill skill) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+    String? message;
+    try {
+      final data = await rootBundle.load(skill.asset);
+      message = await ref
+          .read(backupSaverProvider)
+          .save(
+            _fileName(skill),
+            Stream.value(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes)),
+            origin: origin,
+            mimeType: 'application/zip',
+            what: 'Skill',
+          );
+    } on Object catch (error) {
+      message = "Couldn't save the skill. ${describeError(error).message}";
+    }
+    if (message == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
@@ -481,13 +594,12 @@ class CommandBox extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(
-            child: SelectableText(command, style: AppText.mono(context).copyWith(fontSize: 12)),
-          ),
+          // Plain text: the button copies it, and a long-press target this
+          // short would be too small to hit.
+          Expanded(child: Text(command, style: AppText.mono(context).copyWith(fontSize: 12))),
           IconButton(
             icon: const Icon(Icons.copy_outlined, size: 16),
             tooltip: 'Copy command',
-            visualDensity: VisualDensity.compact,
             onPressed: () {
               Clipboard.setData(ClipboardData(text: command));
               ScaffoldMessenger.maybeOf(context)

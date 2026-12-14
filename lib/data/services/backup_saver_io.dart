@@ -23,9 +23,15 @@ class _IoBackupSaver extends BackupSaver {
       _shares ? "you'll choose where it goes" : 'it goes to your Downloads folder';
 
   @override
-  Future<String?> save(String fileName, Stream<List<int>> bytes, {Rect? origin}) async {
-    if (Platform.isAndroid) return _saveOnAndroid(fileName, bytes);
-    if (_shares) return _share(fileName, bytes, origin);
+  Future<String?> save(
+    String fileName,
+    Stream<List<int>> bytes, {
+    Rect? origin,
+    String mimeType = backupMimeType,
+    String what = 'Backup',
+  }) async {
+    if (Platform.isAndroid) return _saveOnAndroid(fileName, bytes, mimeType, what);
+    if (_shares) return _share(fileName, bytes, origin, mimeType);
     final downloads = _downloads();
     if (!downloads.existsSync()) throw const FileSystemException('No Downloads folder');
     final target = _unused(downloads, fileName);
@@ -48,7 +54,12 @@ class _IoBackupSaver extends BackupSaver {
   /// A copy in the app's own temporary folder (private to the app), copied
   /// by Android to where the person picks, then removed. The share sheet
   /// would keep another copy in the app's cache until the next share.
-  Future<String?> _saveOnAndroid(String fileName, Stream<List<int>> bytes) async {
+  Future<String?> _saveOnAndroid(
+    String fileName,
+    Stream<List<int>> bytes,
+    String mimeType,
+    String what,
+  ) async {
     final folder = await Directory.systemTemp.createTemp('soliton-backup-');
     try {
       final file = File('${folder.path}/$fileName');
@@ -56,10 +67,10 @@ class _IoBackupSaver extends BackupSaver {
       final saved = await _android.invokeMethod<String>('save', {
         'path': file.path,
         'name': fileName,
-        'mimeType': 'application/vnd.sqlite3',
+        'mimeType': mimeType,
       });
-      if (saved == null) return 'Backup not saved.';
-      return saved.isEmpty ? 'Backup saved.' : 'Saved as $saved.';
+      if (saved == null) return '$what not saved.';
+      return saved.isEmpty ? '$what saved.' : 'Saved as $saved.';
     } finally {
       try {
         await folder.delete(recursive: true);
@@ -71,14 +82,19 @@ class _IoBackupSaver extends BackupSaver {
 
   /// A copy in the app's own temporary folder (private to the app), shared,
   /// then removed.
-  Future<String?> _share(String fileName, Stream<List<int>> bytes, Rect? origin) async {
+  Future<String?> _share(
+    String fileName,
+    Stream<List<int>> bytes,
+    Rect? origin,
+    String mimeType,
+  ) async {
     final folder = await Directory.systemTemp.createTemp('soliton-backup-');
     try {
       final file = File('${folder.path}/$fileName');
       await _write(file, bytes);
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(file.path, mimeType: 'application/vnd.sqlite3', name: fileName)],
+          files: [XFile(file.path, mimeType: mimeType, name: fileName)],
           sharePositionOrigin: origin,
         ),
       );

@@ -23,12 +23,20 @@ import 'test_app.dart';
 /// Keeps what it is given in memory instead of Downloads or a share sheet.
 class FakeSaver extends BackupSaver {
   final saved = <String, List<int>>{};
+  final types = <String, String>{};
 
   @override
   String get destination => 'it goes to your Downloads folder';
 
   @override
-  Future<String?> save(String fileName, Stream<List<int>> bytes, {Rect? origin}) async {
+  Future<String?> save(
+    String fileName,
+    Stream<List<int>> bytes, {
+    Rect? origin,
+    String mimeType = backupMimeType,
+    String what = 'Backup',
+  }) async {
+    types[fileName] = mimeType;
     saved[fileName] = [await for (final chunk in bytes) ...chunk];
     return 'Saved to Downloads as $fileName.';
   }

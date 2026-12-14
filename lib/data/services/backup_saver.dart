@@ -17,6 +17,9 @@ import 'backup_saver_io.dart' if (dart.library.js_interop) 'backup_saver_web.dar
 ///
 /// A backup holds everything the server stores, so it is never left
 /// anywhere else, and a stopped download leaves no partial file.
+/// A backup's type: an SQLite database.
+const backupMimeType = 'application/vnd.sqlite3';
+
 abstract class BackupSaver {
   const BackupSaver();
 
@@ -26,8 +29,16 @@ abstract class BackupSaver {
 
   /// Saves [bytes] as [fileName]; returns what to tell the person (e.g.
   /// "Saved to Downloads as …"), or null when they saw it go (share sheet).
-  /// [origin]: where the share sheet points (iPad).
-  Future<String?> save(String fileName, Stream<List<int>> bytes, {Rect? origin});
+  /// [origin]: where the share sheet points (iPad). [mimeType] and [what]
+  /// ("Backup", "Skill") for other files than a backup, such as the agent
+  /// skills in Settings → Agents.
+  Future<String?> save(
+    String fileName,
+    Stream<List<int>> bytes, {
+    Rect? origin,
+    String mimeType = backupMimeType,
+    String what = 'Backup',
+  });
 }
 
 final backupSaverProvider = Provider<BackupSaver>((ref) => platform.saver);

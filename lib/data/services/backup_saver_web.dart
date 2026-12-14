@@ -17,15 +17,18 @@ class _WebBackupSaver extends BackupSaver {
   String get destination => 'your browser downloads it';
 
   @override
-  Future<String?> save(String fileName, Stream<List<int>> bytes, {Rect? origin}) async {
+  Future<String?> save(
+    String fileName,
+    Stream<List<int>> bytes, {
+    Rect? origin,
+    String mimeType = backupMimeType,
+    String what = 'Backup',
+  }) async {
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in bytes) {
       buffer.add(chunk);
     }
-    final blob = _Blob(
-      [buffer.takeBytes().toJS].toJS,
-      _BlobOptions(type: 'application/vnd.sqlite3'),
-    );
+    final blob = _Blob([buffer.takeBytes().toJS].toJS, _BlobOptions(type: mimeType));
     final url = _createObjectUrl(blob);
     final link = _document.createElement('a')
       ..href = url

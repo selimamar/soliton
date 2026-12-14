@@ -232,7 +232,8 @@ What it does:
 - **Agents**: coding agents (Claude Code, Codex, ...) add monitoring by
   themselves through the [skills](skills/README.md), and each run one
   starts carries a badge with the agent's provider and project ("Claude ·
-  fno-experiments"). **Settings → Agents** makes a token per agent (Read
+  fno-experiments"). **Settings → Agents** has the skill for Claude and for
+  ChatGPT (Codex) to download and install, makes a token per agent (Read
   only, or Agent: notes on runs, board cards, suggested runs; none can
   delete) and lists what agents did. With that token, `soliton mcp` gives
   an agent the server as tools: list and compare runs, debug a crash from
@@ -369,6 +370,7 @@ skills/                         skills that make coding agents add monitoring
   claude-code/soliton/          for Claude Code
   codex/soliton/                for OpenAI Codex
   */scripts/monitor_solver.py   reports any program (a compiled solver) unchanged
+tool/make_skill_zips.py         builds assets/skills/, the skills the app offers
 tool/sherlock_check/            small Sherlock jobs that check the app's numbers
 env.sh, pyproject.toml, uv.lock the project environment
 ```

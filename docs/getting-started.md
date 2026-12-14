@@ -123,8 +123,11 @@ Sherlock, Modal or elsewhere), it adds the monitoring by itself, checks it
 with a short run, and tells you the run's name. Just ask for the
 computation, e.g. "run this solver on Sherlock with 4 nodes".
 
-Install the skill once, on the computer where you use the agent (from this
-repository):
+Install the skill once, on the computer where you use the agent. The
+easiest: **Settings → Agents → Skills** in the app has one for Claude and one
+for ChatGPT (Codex); **Download** it, then run the command shown under it,
+which unzips it into the agent's skills folder (`~/.claude/skills` or
+`~/.agents/skills`), and restart the agent. Or, from this repository:
 
 ```bash
 ln -s "$PWD/skills/claude-code/soliton" ~/.claude/skills/soliton    # Claude Code
@@ -332,8 +335,9 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
   agent suggests trying next show faded under the run they grow from; tap
   one for the change and why, then **Send to agent** (a card in To do,
   assigned to it) or **Dismiss**.
-- **Agents** (Settings → Agents): a token per coding agent, with its
-  provider, project and access (Read only, or Agent: notes, cards,
+- **Agents** (Settings → Agents): the Soliton skill for Claude and for
+  ChatGPT (Codex) to download, with the command that installs it; a token
+  per coding agent, with its provider, project and access (Read only, or Agent: notes, cards,
   suggestions; never delete), and the **Activity**: runs agents started,
   notes they wrote, cards they moved, runs they suggested. A run an agent
   started has a badge ("Claude · fno-experiments"); its notes show on its

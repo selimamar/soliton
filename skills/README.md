@@ -20,7 +20,22 @@ Both say the same thing and carry the same wrapper,
 
 ## Installing
 
-From this repository, on the computer where you run the agent. A symbolic
+**From the app**: Settings → Agents → Skills has both, as zips: **Claude**
+(Claude Code) and **ChatGPT** (Codex). Download one and run the command
+shown under it, e.g.
+
+```bash
+mkdir -p ~/.claude/skills && unzip -o ~/Downloads/soliton-skill-claude.zip -d ~/.claude/skills
+```
+
+```bash
+mkdir -p ~/.agents/skills && unzip -o ~/Downloads/soliton-skill-chatgpt.zip -d ~/.agents/skills
+```
+
+then restart the agent. That copy doesn't change with the app; download it
+again after updating the app.
+
+**From this repository**, on the computer where you run the agent. A symbolic
 link keeps the skill up to date when you `git pull`; copy the folder
 instead (`cp -R`) for a version that doesn't change.
 
@@ -109,3 +124,12 @@ cp skills/claude-code/soliton/scripts/monitor_solver.py skills/codex/soliton/scr
 ```
 
 A test (`logger/tests/test_monitor_solver.py`) fails if the copies differ.
+
+The app carries both skills as zips (`assets/skills/`, for Settings →
+Agents → Skills). After changing a skill, rebuild them:
+
+```bash
+.venv/bin/python tool/make_skill_zips.py
+```
+
+`logger/tests/test_skill_zips.py` fails while a zip differs from `skills/`.
