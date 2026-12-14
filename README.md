@@ -461,7 +461,10 @@ first start and deletes the old copy. Disconnecting deletes it everywhere.
     backup)~~
 16. ~~Hosting: ready for Heroku, and a guide for VMs (Oracle, Azure, AWS,
     Google Cloud) and your own computer~~
-17. Next ideas: accounts for several people,
+17. ~~Overview: all your work over a period (totals, a calendar with week
+    and month recaps, the lab clock, compute by project, a family tree of
+    each project's runs)~~
+18. Next ideas: accounts for several people,
     native push (APNs/FCM), signing the Apple apps with a developer team
 
 ## License

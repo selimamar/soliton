@@ -55,7 +55,10 @@ computes.
    that isn't PyTorch, pass `soliton.init(..., parameters=n_params)`.
 
    A sweep or job array is one run per task: parameters in the name and in
-   `config`/`setup`, one `project`, a tag such as `sweep-<name>`.
+   `config`/`setup`, one `project`, a tag such as `sweep-<name>`. Across a
+   project's runs, keep the `config` names the same and change the values:
+   the app's Overview draws the runs as a family tree by which settings
+   changed.
 
 2. **Add the monitoring.** Short, descriptive names (`model-data-variant`);
    `project` for what it's about; `tags` for what makes this run different;

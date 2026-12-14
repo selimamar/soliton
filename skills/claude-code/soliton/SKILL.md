@@ -51,6 +51,9 @@ them when something here isn't enough.
 
 A parameter sweep or job array: one run per task, the parameters in the name
 and in `config`/`setup`, the same `project`, a tag such as `sweep-<name>`.
+Across a project's runs, keep the `config` names the same and change the
+values: the app's Overview draws the runs as a family tree by which
+settings changed.
 
 ## 2a. Training (Python)
 
