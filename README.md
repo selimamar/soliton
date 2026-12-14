@@ -211,6 +211,20 @@ What it does:
   runs, simulations and datasets that show how they are doing; a card's tag
   gathers every run with that tag. One board for every server: each card
   is saved on one of them (`/api/board`), so every device sees it.
+- **Overview**: all your work over the last 30 or 90 days, or since the
+  first run: how many runs and simulations, compute hours (an hour per
+  GPU, or per job on CPUs), the rough cost and
+  crashes; a calendar of the runs you started, a week or a month as
+  squares or a year as one heatmap, darker the more runs started (tap a
+  day for its runs); then two boards by project, most compute first.
+  Compute by project: its compute hours as a bar split into finished, live and
+  crashed (compute that came to nothing), with the rough cost and where it
+  stands on the board. Progress for the compute: its best result
+  (`val/rel_l2`, else `val/loss`, else `train/loss`) against the compute hours
+  its runs took, run after run, a line that steps down at each run that
+  beat the earlier ones, and how many compute hours went into runs since
+  without a gain. Tap a project to open its
+  best run.
 - **Search** at the top of Runs, Compute and Data: every word typed must
   appear somewhere in the name, project, host, tags, notes, model, dataset
   or PDE (for datasets: name, source, host, format, path, description).
@@ -312,6 +326,7 @@ lib/
     compare/                    runs side by side
     compute/                    simulations: list, Overview, Diagnostics
     data/                       datasets: list and a dataset's page
+    overview/                   all your work over a period: totals, calendar, compute, progress
     settings/                   settings screen, server login screen
     not_found/                  shown for unknown URLs
   shared/

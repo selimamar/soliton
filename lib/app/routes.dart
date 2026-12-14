@@ -23,6 +23,9 @@ abstract final class AppRoutes {
   /// The Board section: to-do cards by project, linked to runs and data.
   static const board = '/board';
 
+  /// The Overview section: all your work over a period, by project.
+  static const overview = '/overview';
+
   /// A dataset's page, e.g. `/data/ns2d-vorticity-v3`.
   static String dataset(String id) => '/data/${Uri.encodeComponent(id)}';
 

@@ -22,10 +22,12 @@ the computation + soliton logger  ──HTTP──►  soliton-server  ◄──
   seconds and captures what the script prints.
 - **The server** stores runs (SQLite or PostgreSQL), pushes changes to the
   app over a WebSocket, and marks runs that went quiet as crashed.
-- **The app** (phone, tablet, Mac, web) shows them live. It has three
-  sections: **Runs** (training), **Compute** (simulations) and **Data**
-  (datasets). It reads only what the server has: nothing appears unless the
-  computation reports through the logger.
+- **The app** (phone, tablet, Mac, web) shows them live. Its sections:
+  **Runs** (training), **Compute** (simulations), **Data** (datasets),
+  **Board** (to-do cards) and **Overview** (all of it over a period: a
+  calendar, and each `project`'s compute and progress). It reads only
+  what the server has: nothing appears unless the computation reports
+  through the logger.
 
 ## What becomes what in the app
 

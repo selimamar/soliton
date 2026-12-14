@@ -6,8 +6,8 @@ import 'routes.dart';
 
 /// The app's sections, switched between at the bottom of a phone's screen
 /// or down the side of a wider one: Runs (training), Compute (simulations),
-/// Data (datasets) and Board (to-do cards). Screens opened from them (a run,
-/// settings, ...) cover it.
+/// Data (datasets), Board (to-do cards) and Overview (all of it over time).
+/// Screens opened from them (a run, settings, ...) cover it.
 class SectionsShell extends StatelessWidget {
   const SectionsShell({super.key, required this.location, required this.child});
 
@@ -43,6 +43,12 @@ class SectionsShell extends StatelessWidget {
       icon: Icon(Icons.view_kanban_outlined),
       selected: Icon(Icons.view_kanban),
     ),
+    (
+      route: AppRoutes.overview,
+      label: 'Overview',
+      icon: Icon(Icons.insights_outlined),
+      selected: Icon(Icons.insights),
+    ),
   ];
 
   @override
@@ -53,6 +59,8 @@ class SectionsShell extends StatelessWidget {
         ? 2
         : location.startsWith(AppRoutes.board)
         ? 3
+        : location.startsWith(AppRoutes.overview)
+        ? 4
         : 0;
     void open(int i) {
       if (i != index) context.go(_sections[i].route);

@@ -10,6 +10,7 @@ import '../features/compute/simulation_screen.dart';
 import '../features/compute/simulations_screen.dart';
 import '../features/farm/farm_screen.dart';
 import '../features/not_found/not_found_screen.dart';
+import '../features/overview/overview_screen.dart';
 import '../features/run_detail/run_detail_screen.dart';
 import '../features/runs_list/runs_list_screen.dart';
 import '../features/settings/server_screen.dart';
@@ -35,9 +36,10 @@ import 'sections_shell.dart';
 ///   /data                 datasets
 ///   /data/:id             a dataset
 ///   /board                to-do cards, by project, from every server
+///   /overview             all your work over a period, by project
 ///
-/// The runs list, the simulations, the datasets and the board share a shell
-/// that switches between them; every other screen covers it.
+/// The runs list, the simulations, the datasets, the board and the overview
+/// share a shell that switches between them; every other screen covers it.
 /// Any other path shows [NotFoundScreen].
 final routerProvider = Provider<GoRouter>((ref) {
   // Don't `ref.watch` other providers in here: a rebuild would create a new
@@ -117,6 +119,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             ],
           ),
           GoRoute(path: '/board', builder: (context, state) => const BoardScreen()),
+          GoRoute(path: '/overview', builder: (context, state) => const OverviewScreen()),
           GoRoute(
             path: '/compute',
             builder: (context, state) => const SimulationsScreen(),

@@ -202,6 +202,33 @@ step training was at (not against time).
   each grid cell shows the best run with those two settings.
 - **Board**: a card's runs show their progress while live; a tag line
   counts all runs with that tag, and how many are live and crashed.
+- **Overview**: a run counts in the period if it was going at some point
+  in it (queued jobs don't count). Compute hours and cost only count the
+  part of each run inside the period. A compute hour is one GPU for an
+  hour, or one hour of a job without GPUs (whatever its core count: the
+  cost is where its cores count): its hours there × its GPUs, or × 1 on
+  CPUs. Cost is its hours there × its price per hour (see Cost above: per
+  GPU, or per CPU core; runs without one add nothing, and with none at
+  all the cost shows "—"). "Started this week" is the last 7 days.
+  The calendar isn't limited to the period: it shows every run on the
+  local day it started, with darker days relative to the busiest day in
+  view (the week, month or year); weeks start on Monday.
+  A project's compute is its compute hours in the period (GPU and CPU
+  jobs together; runs going at once add up), split by how each run stands
+  now (finished, live, crashed); bars are drawn against the project with
+  the most. "On CPUs" says all of it ran without GPUs, "9.0 compute-h on
+  CPUs" how much did.
+  Its best result is the lowest `val/rel_l2` its runs logged, or
+  `val/loss` if none logged that, or `train/loss`; its best-so-far line
+  takes the runs one after another in the order they started and steps
+  down at each run that beat every earlier one, placed across at the
+  compute hours of all the runs up to and including it (a live run's so far), on
+  its own scale (logarithmic when every value is positive). "Since
+  without a gain" is the compute of the runs started after the best one;
+  under 2% of the total reads "still improving" while the best run is
+  live, else "best is the latest run". The board
+  column shows the furthest along column with cards ("2 running", "1 to
+  do", "3 ideas"), or "Done" when every card is done.
 - **Storage**: each run's size is an estimate (about 100 bytes per curve
   point, plus what fields, pictures and output take). Thinning an ended
   run keeps 1,000 points per curve and the latest field and picture.

@@ -223,9 +223,9 @@ offline runs). The full logger API is in [logger/README.md](../logger/README.md)
 How each number is worked out (time left, cost, the trend arrows, the field
 errors) is in [What the numbers mean](what-the-numbers-mean.md).
 
-- **Runs** (training), **Compute** (simulations), **Data** (datasets) and
-  **Board** (to-do cards): the bar at the bottom, or the side on a wide
-  screen. Each list has search and status filters (Queued, while some are;
+- **Runs** (training), **Compute** (simulations), **Data** (datasets),
+  **Board** (to-do cards) and **Overview** (all of it over a period): the
+  bar at the bottom, or the side on a wide screen. Each list has search and status filters (Queued, while some are;
   Live, Finished, Crashed).
 - **A queued job** (from `soliton sbatch`): how long it has waited, why in
   plain words (Priority, Resources, a limit), when Slurm expects to start it
@@ -283,6 +283,25 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
   the board shows one column at a time: the tabs above the lanes pick it,
   and dropping a card on a tab moves it there. There is one board for all your
   servers: each card is saved on one of them, and every device sees it.
+- **See all your work at once**: the Overview section, over the last 30
+  or 90 days or since your first run. Totals at the top (runs, compute
+  hours, rough cost, crashes; a compute hour is one GPU for an hour, or
+  an hour of a job on CPUs), then a calendar of the runs you started: a week as
+  seven squares, a month as a grid of them, or a year as one heatmap (a
+  column per week), each day darker the more runs started. Tap a day to
+  list its runs; the arrows page back and forth and Today comes back.
+  Then two boards, a row per project, the projects that took the most
+  compute first. **Compute by project** shows each one's compute hours as a
+  bar (finished grey, live green, crashed red: compute that came to
+  nothing), with the rough cost (GPU and CPU jobs each at their price),
+  its runs, how much ran on CPUs and where it stands on the
+  board. **Progress for the compute** shows its best result against the
+  compute hours its runs took, run after run in the order they started: a red
+  line that steps down at each run that beat every earlier one, then dots
+  for the compute of the runs since that didn't. A line that keeps stepping down to the right edge means more
+  compute is still paying off; a long dotted tail, a plateau. Tap a
+  project to open its best run. Give runs that belong together the same
+  `project` and they share a row.
 - **The farm**: the egg button on the runs list shows the runs as a farm,
   finished runs as animals as big as their models, live runs as eggs that
   hatch when they finish. Pick an animal for each model family (a moose for
