@@ -24,7 +24,7 @@ the computation + soliton logger  ──HTTP──►  soliton-server  ◄──
   app over a WebSocket, and marks runs that went quiet as crashed.
 - **The app** (phone, tablet, Mac, web) shows them live. Its sections:
   **Runs** (training), **Compute** (simulations), **Data** (datasets),
-  **Board** (to-do cards) and **Overview** (all of it over a period: a
+  **Board** (to-do cards, which the user can assign to an agent) and **Overview** (all of it over a period: a
   calendar with weekly and monthly recaps, each `project`'s compute, its runs as a
   family tree by settings, and a clock of when runs start and crash). It
   reads only
@@ -133,6 +133,95 @@ command line (`soliton --token` shows it in `ps`): use the environment.
 | `SOLITON_HOST` | detected | The host shown in the app |
 | `SOLITON_REFRESH_QUEUE` | `1` | `0`: a starting Slurm job doesn't refresh the user's other queued jobs |
 | `SOLITON_CAPTURE_CODE` | `1` | `0`: don't record the git commit, command line, job script and packages |
+| `SOLITON_AGENT` | detected | The coding agent that started the run (`claude`, `openai`, `gemini`, ...), shown as a badge on it; `none` turns it off |
+| `SOLITON_AGENT_PROJECT` | the git repository's name | The project the agent works in, on the badge |
+| `SOLITON_AGENT_NAME` | e.g. `Claude Code` | The agent's own name |
+
+### Saying which agent started a run
+
+The logger records the coding agent that started a run (`system.agent`:
+provider, name, project) and the app shows it as a badge ("Claude ·
+fno-experiments") on the run, in Compute and on the Overview, and lists it
+under Settings → Agents → Activity. It recognises Claude Code (`CLAUDECODE=1`),
+Codex (`CODEX_SANDBOX...`) and Gemini CLI (`GEMINI_CLI=1`) from what they
+set in the commands they run, and a job submitted from the agent's own shell
+inherits that. A job you submit over SSH (Sherlock) doesn't: put
+`export SOLITON_AGENT=<your provider> SOLITON_AGENT_PROJECT=<the repository's name>`
+in its job script, next to `SOLITON_DIR`.
+
+## Working with Soliton as an agent: `soliton mcp`
+
+Beyond adding monitoring, an agent can read the user's runs, debug them and
+work through tasks the user hands it on the app's board, through
+`soliton mcp`: an MCP server (Model Context Protocol, the standard way to
+give agents tools) that comes with the logger. The user sets it up once per
+machine:
+
+1. In the app: **Settings → Agents → New agent token**, with a name, the
+   agent's provider, the project it works in and its access: **Read only**
+   (runs, data, the board) or **Agent** (also notes on runs, board cards,
+   suggested runs). No agent token can delete anything, stop runs, or
+   change tokens; removing it in the app stops it at once.
+2. In a terminal the user types in: `soliton setup --agent --server
+   <address>` (or `python3 -m soliton setup --agent ...`), which asks for
+   the token at a hidden prompt, checks it, and saves it privately to
+   `~/.soliton_agent_env`. Never ask for the token in the chat.
+3. Register the server with the agent: `claude mcp add soliton -- python3
+   -m soliton mcp` (Claude Code), `codex mcp add soliton -- python3 -m
+   soliton mcp` (Codex), or the same command in any MCP client. The token
+   stays in the file; the agent never sees it.
+
+Neither Soliton nor `soliton mcp` calls an AI model: the agent does the
+thinking and talks only to the user's own server. Without `soliton mcp`, an
+agent can still add monitoring, run `soliton doctor` and read runs back with
+`soliton.runs()`; the board, notes on runs and suggested runs need it.
+
+Which token is which:
+
+| Token | Who uses it | What it can do | How many |
+|---|---|---|---|
+| Main | The user, in the app | Everything, including deleting runs and making or revoking agent tokens | One, on the server |
+| Job | Running jobs (`SOLITON_TOKEN` in `~/.soliton_env`) | Creates and updates runs and sends their data; reads get 403 | One, on the server |
+| Agent (`sa_...`) | One coding agent (`~/.soliton_agent_env`) | **Read only**, or **Agent** (also notes, cards, suggested runs); never deletes, stops runs or sends run data | One per agent, each revoked on its own |
+
+A run an agent launches still sends its data with the job environment's
+token: never put an agent token in `SOLITON_TOKEN` or a job script. The
+run's badge comes from the logger detecting the agent, not from a token.
+
+Its tools:
+
+| Tool | What for |
+|---|---|
+| `whoami` | Which server, who the token is, what it may do |
+| `list_runs`, `get_run`, `get_metric`, `compare_runs` | Find runs and read them: settings, status, health warnings, jobs, metrics' summaries and curves, the settings that differ between runs |
+| `run_bundle` | Debugging a crashed or misbehaving run in one call: status and message, health warnings, settings, jobs, machine, Reproduce (commit, dirty files, command, job script), the last 80 lines printed (the traceback), each metric's last values, monitoring checks |
+| `run_output`, `run_checks` | What it printed; what its monitoring is missing, each with the fix |
+| `similar_runs` | Before launching: the runs with the closest settings, what differs, how they ended and their best result, so nothing is run twice by accident |
+| `list_cards`, `update_card`, `add_card` | The board: the cards assigned to you (`assigned_to_me`), moving them (Running when you submit, Done when finished), signed notes below the user's, ticking and adding checklist items, linking runs |
+| `add_run_note` | A note on a run (what you found), shown under the user's own note with your name |
+| `suggest_run`, `list_suggestions` | Suggest a next run (a parent run and the settings to change, with why): it appears in the app's family tree until the user sends it to an agent, as a board card assigned to it, or dismisses it. It launches nothing |
+| `agent_activity` | What agents did on the server |
+| `check_code` | `soliton doctor` on local files |
+
+The same reads work over HTTP for any agent token (`/api/runs/{id}/bundle`,
+`/checks`, `/similar`, `POST /api/similar`, `/api/board?assignedTo=me`,
+`PATCH /api/board/{id}`, `/api/runs/{id}/agent-notes`, `/api/suggestions`):
+see the server's README. A user working with the main token can still use
+`soliton mcp`; the agent then says who it is in headers (from `SOLITON_AGENT`
+or what it detects), for the activity list.
+
+## Checking monitoring code: `soliton doctor`
+
+`soliton doctor train.py job.sbatch` reads (never runs) a script and a job
+script for what their monitoring is missing: `total_steps` (no progress, no
+time-limit warning), `run.should_stop()` (the app's Stop button), train/loss
+and a validation metric, `run.watch`, `id=` when resuming from checkpoints,
+rank 0 only with DDP, a token written in the code; in job scripts, `exec
+python` and `#SBATCH --signal=B:TERM@60` (so Python hears a time limit),
+`SOLITON_DIR`, where it uploads. `--run <id>` adds the server's checks of a
+run that ran (Stop ignored, a job that never got SIGTERM, logging at every
+step, uncommitted changes). `--json` for agents; exit code 1 when something
+should be fixed. Run it after adding monitoring, before the short test run.
 
 ## Reading results back
 
@@ -155,10 +244,11 @@ table.to_csv("results.csv")                              # or .to_pandas()
 `run.config` has the settings, `run.summary[name]` a metric's count, first,
 final, min and max (with steps), `soliton.get_run(id)` one run. A run with
 `thinned_at` set was thinned out on the server (1,000 points per curve). It needs the
-server's **main** token: the job token gets a `PermissionError` that says so.
-Run it on the user's machine, never in a job script, and never ask for the
-main token in the chat; if `SOLITON_TOKEN` there is the job token, ask the
-user to run the analysis in a shell that has the main one.
+server's main token or an **agent token**: with nothing in the environment,
+or the job token there, it reads with `~/.soliton_agent_env` (`soliton setup
+--agent`, above). Run it on the user's machine, never in a job script, and
+never ask for a token in the chat; if there is no agent token yet, ask the
+user to make one (Settings → Agents) and run `soliton setup --agent`.
 
 Asked to back up the server's data, use `soliton-server --backup <folder>`
 on the server's machine (safe while it runs; it never overwrites a file),
@@ -221,7 +311,9 @@ and choose what to watch in a program's output. The full API is in
 - Short, descriptive names (`model-data-variant`); `project` for what it is
   about (runs group by it); `tags` for what makes this run different;
   `notes` for why it exists.
-- Check with a short run before the real one.
+- Check with a short run before the real one, after `soliton doctor`.
+- Before launching a variant, `similar_runs` (or `POST /api/similar`) shows
+  whether it, or nearly, was tried already.
 
 ## Checking that it works
 
@@ -267,4 +359,10 @@ Codex: the `soliton` skill, from /path/to/soliton/skills). In short:
 - Don't change what the computation does; check with a short run first.
 - Training loops check `run.should_stop()` (the app's Stop button). No
   secrets on the command line or in job scripts (they're recorded).
+- `soliton doctor <script> <job script>` after adding monitoring. Job
+  scripts submitted over SSH: `export SOLITON_AGENT=<provider>
+  SOLITON_AGENT_PROJECT=<repository>` (the app shows which agent ran it).
+- With `soliton mcp` connected: `run_bundle` before debugging a run,
+  `similar_runs` before launching one, the board cards assigned to me
+  (`list_cards`, `update_card`), and notes on runs with what I found.
 ```

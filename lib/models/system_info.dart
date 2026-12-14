@@ -1,3 +1,4 @@
+import 'agent.dart';
 import 'model_helpers.dart';
 
 /// What a run trains on: machine, GPUs, software and Slurm job, as the
@@ -19,6 +20,7 @@ class SystemInfo {
     this.slurm = const {},
     this.pricePerHour,
     this.repro,
+    this.agent,
   });
 
   factory SystemInfo.fromJson(Map<String, Object?> json) => SystemInfo(
@@ -43,6 +45,10 @@ class SystemInfo {
     pricePerHour: (json['pricePerHour'] as num?)?.toDouble(),
     repro: switch (json['repro']) {
       final Map<String, Object?> repro => ReproInfo.fromJson(repro),
+      _ => null,
+    },
+    agent: switch (json['agent']) {
+      final Map<String, Object?> agent => AgentInfo.fromJson(agent),
       _ => null,
     },
   );
@@ -121,6 +127,10 @@ class SystemInfo {
   /// packages), if the logger recorded it.
   final ReproInfo? repro;
 
+  /// The coding agent that started it (Claude Code, Codex, ...), if one did
+  /// and the logger was told.
+  final AgentInfo? agent;
+
   /// GPU memory across all the job's GPUs, if known.
   double? get gpuMemoryGb => gpus.isEmpty || gpus.any((g) => g.memoryGb <= 0)
       ? null
@@ -141,6 +151,7 @@ class SystemInfo {
     if (slurm.isNotEmpty) 'slurm': slurm,
     'pricePerHour': ?pricePerHour,
     'repro': ?repro?.toJson(),
+    'agent': ?agent?.toJson(),
   };
 
   @override
@@ -159,7 +170,8 @@ class SystemInfo {
       other.cudnn == cudnn &&
       deepMapEquals(other.slurm, slurm) &&
       other.pricePerHour == pricePerHour &&
-      other.repro == repro;
+      other.repro == repro &&
+      other.agent == agent;
 
   @override
   int get hashCode => Object.hash(
@@ -177,6 +189,7 @@ class SystemInfo {
     Object.hashAllUnordered(slurm.entries.map((e) => Object.hash(e.key, e.value))),
     pricePerHour,
     repro,
+    agent,
   );
 }
 

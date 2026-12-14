@@ -1,3 +1,4 @@
+import '../models/agent.dart';
 import '../models/dataset.dart';
 import '../models/field_snapshot.dart';
 import '../models/layer_stats.dart';
@@ -79,4 +80,7 @@ class EmptyRunRepository implements RunRepository {
 
   @override
   Future<void> deleteDataset(String datasetId) async {}
+
+  @override
+  Future<List<RunCheck>> fetchChecks(String runId) async => const [];
 }

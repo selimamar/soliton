@@ -37,6 +37,38 @@ but whose jobs can). A token piped in (`... | soliton setup`) is read from
 standard input instead. For clusters, use the app's job token (Settings →
 Advanced security).
 
+`soliton setup --agent` does the same for a coding agent's token (Settings
+→ Agents → New agent token in the app): it checks it, says what it may do,
+and saves it to `~/.soliton_agent_env`, where `soliton mcp` and
+`soliton.runs()` find it (below).
+
+## For coding agents: `soliton mcp`, `soliton doctor`, which agent ran it
+
+- **`soliton mcp`** (or `python3 -m soliton mcp`) is an MCP server: it gives
+  a coding agent the Soliton server as tools (list, read and compare runs,
+  `run_bundle` to debug a crash in one call, `similar_runs` before launching,
+  the board cards assigned to it, notes on runs, suggested runs, what agents
+  did). Standard library only, over stdin and stdout. It reads the server and
+  token from `~/.soliton_agent_env` (`--env-file` for another), else
+  `SOLITON_SERVER`/`SOLITON_TOKEN`; the agent never sees the token. Connect
+  it with `claude mcp add soliton -- python3 -m soliton mcp` (Claude Code) or
+  `codex mcp add soliton -- python3 -m soliton mcp` (Codex). The tools are
+  listed in [docs/for-agents.md](../docs/for-agents.md#working-with-soliton-as-an-agent-soliton-mcp).
+- **`soliton doctor train.py job.sbatch`** reads (never runs) Python scripts
+  and Slurm job scripts, or every one in a folder, for what their
+  monitoring is missing: `total_steps`, `run.should_stop()`, train/loss and
+  a validation metric, `run.watch`, `id=` when resuming, rank 0 with DDP, a
+  token in the code; `exec python`, `--signal=B:TERM@60` and `SOLITON_DIR`
+  in job scripts. `--run <id>` adds the server's checks of a run that ran.
+  `--json` for agents. Exit code 1 when something should be fixed.
+- **Which agent started a run**: the logger records it (`system.agent`:
+  provider, name and project) and the app shows a badge on the run. Claude
+  Code, Codex and Gemini CLI are recognised from what they set in the
+  commands they run; otherwise set `SOLITON_AGENT` (`claude`, `openai`,
+  `gemini`, ...), `SOLITON_AGENT_PROJECT` (default: the git repository's
+  name) and optionally `SOLITON_AGENT_NAME`, e.g. in a job script submitted
+  over SSH. `SOLITON_AGENT=none` turns it off.
+
 ## Use
 
 ```python
@@ -474,7 +506,7 @@ For your own analysis and figures, read runs back from the server in Python
 (a notebook, a script on your computer):
 
 ```python
-import soliton                      # SOLITON_SERVER, and SOLITON_TOKEN = the main token
+import soliton                      # SOLITON_SERVER, and SOLITON_TOKEN = the main token or an agent token
 
 runs = soliton.runs(project="operator-learning", tags=["final"])   # newest first
 for run in runs:
@@ -510,9 +542,11 @@ A run thinned out on the server to save space (Settings → Storage) has
 `thinned_at` set and keeps `thinned_to` points per curve (1,000), so
 `run.metric()` returns those, not every point it logged.
 
-It needs the server's **main token**, the one the app uses: the job token can
-only add runs, and gets a `PermissionError` saying so. Keep the main token
-on the machine you analyse on, never in job scripts. Metrics come a page of
+It needs the server's **main token**, the one the app uses, or an **agent
+token** (Settings → Agents): the job token can only add runs, and gets a
+`PermissionError` saying so. With no token in the environment, or the job
+token there, it reads with `~/.soliton_agent_env` (`soliton setup --agent`).
+Keep these tokens on the machine you analyse on, never in job scripts. Metrics come a page of
 20,000 points at a time, so even long runs read back whole.
 
 ## Running elsewhere: Modal, cloud machines, containers

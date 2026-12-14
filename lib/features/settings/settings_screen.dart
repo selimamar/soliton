@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/constants.dart';
 import '../../app/routes.dart';
 import '../../app/theme.dart';
+import '../../data/board_providers.dart';
 import '../../data/providers.dart';
 import '../../shared/widgets/spaced_list_view.dart';
 import 'job_token_section.dart';
@@ -129,6 +130,16 @@ class SettingsScreen extends ConsumerWidget {
                 subtitle: const Text('How much space runs take on the server; thin out old ones.'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => context.go(AppRoutes.storage),
+              ),
+            if (ref.watch(boardPlacesProvider).isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.smart_toy_outlined),
+                title: const Text('Agents'),
+                subtitle: const Text(
+                  'Tokens for coding agents such as Claude Code and Codex, and what they did.',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.go(AppRoutes.agents),
               ),
             if (connection != null) ...[
               const _SectionHeader('Advanced security'),

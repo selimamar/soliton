@@ -381,6 +381,91 @@ class BoardCardRow(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
+class AgentTokenRow(Base):
+    """A token made for one coding agent (the app's Settings → Agents): who
+    it is (its provider, e.g. "anthropic" or "openai", and the project it
+    works in) and what it may do: "read" (read runs, data and the board) or
+    "agent" (also write notes on runs, update board cards, suggest runs).
+    Only its hash is kept. A new table, so existing databases get it on
+    start without a migration."""
+
+    __tablename__ = "agent_tokens"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    provider: Mapped[str] = mapped_column(String(40), default="")
+    project: Mapped[str] = mapped_column(String(200), default="")
+    access: Mapped[str] = mapped_column(String(16), default="read")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    last_used_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+
+
+class AgentActivityRow(Base):
+    """Something an agent did on this server: started a run, wrote a note,
+    moved a board card, suggested a run. Only the latest are kept (see
+    ACTIVITY_KEPT). A new table, so existing databases get it on start."""
+
+    __tablename__ = "agent_activity"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # The agent's token (None: the main token, or a run's logger).
+    token_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    agent: Mapped[str] = mapped_column(String(100), default="")
+    provider: Mapped[str] = mapped_column(String(40), default="")
+    project: Mapped[str] = mapped_column(String(200), default="")
+    # "run-started", "run-note", "card-created", "card-updated", "suggested".
+    action: Mapped[str] = mapped_column(String(32))
+    # "run", "card" or "suggestion", and its id.
+    target_kind: Mapped[str] = mapped_column(String(16), default="")
+    target_id: Mapped[str] = mapped_column(String(128), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+
+
+class RunAgentNoteRow(Base):
+    """A note an agent wrote on a run (e.g. what it found once the run
+    ended), kept apart from the person's own note, which it never touches.
+    A new table, so existing databases get it on start."""
+
+    __tablename__ = "run_agent_notes"
+
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(UtcDateTime)
+    agent: Mapped[str] = mapped_column(String(100), default="")
+    provider: Mapped[str] = mapped_column(String(40), default="")
+    project: Mapped[str] = mapped_column(String(200), default="")
+    text: Mapped[str] = mapped_column(Text)
+
+
+class RunSuggestionRow(Base):
+    """A run an agent suggests trying next: a parent run and the settings
+    to change. Shown in the app's family tree until the person sends it to
+    an agent (a board card) or dismisses it. A new table, so existing
+    databases get it on start."""
+
+    __tablename__ = "run_suggestions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    project: Mapped[str] = mapped_column(String(200), default="")
+    # No foreign key: the suggestion outlives a deleted parent (shown as a
+    # new start then).
+    parent_run_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    changes: Mapped[dict] = mapped_column(JSON, default=dict)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    token_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    agent: Mapped[str] = mapped_column(String(100), default="")
+    provider: Mapped[str] = mapped_column(String(40), default="")
+    agent_project: Mapped[str] = mapped_column(String(200), default="")
+    # "open", "accepted" (sent to an agent as card_id) or "dismissed".
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    card_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
 def make_engine(url: str) -> Engine:
     if url.startswith("sqlite"):
         engine = create_engine(url, connect_args={"check_same_thread": False, "timeout": 30})

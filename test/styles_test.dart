@@ -37,6 +37,7 @@ void main() {
       for (final location in [
         '/settings',
         '/settings/server',
+        '/settings/agents',
         '/sweep',
         '/compare?runs=resnet50-cifar,unet-seg',
         '/compute',

@@ -13,6 +13,7 @@ import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/spaced_list_view.dart';
 import '../../shared/widgets/stat_tile.dart';
 import '../run_detail/tabs/overview_tab.dart' show CostStrip, StatusBanner, thinnedNote;
+import '../run_detail/widgets/agent_cards.dart';
 import '../run_detail/widgets/run_notes_card.dart';
 import 'simulation_text.dart';
 import '../run_detail/widgets/job_times.dart';
@@ -35,13 +36,16 @@ class SimulationOverviewTab extends StatelessWidget {
     if (run.status == RunStatus.queued) {
       return SpacedListView(
         children: [
+          if (run.agent case final agent?) AgentStartedLine(agent: agent),
           QueueCard(run: run),
           RunNotesCard(run: run),
+          if (AgentNotesCard.showsFor(run)) AgentNotesCard(run: run),
         ],
       );
     }
     return SpacedListView(
       children: [
+        if (run.agent case final agent?) AgentStartedLine(agent: agent),
         if (run.statusMessage case final message?)
           StatusBanner(message: message, isError: run.status == RunStatus.crashed),
         if (run.stopRequestedAt != null && run.status == RunStatus.live)
@@ -55,6 +59,8 @@ class SimulationOverviewTab extends StatelessWidget {
         if (JobsCard.showsFor(run)) JobsCard(run: run),
         if (HourlyPrice.of(run.system) case final price?) CostStrip(run: run, price: price),
         RunNotesCard(run: run),
+        if (AgentNotesCard.showsFor(run)) AgentNotesCard(run: run),
+        MonitoringCard(runId: run.id),
         if (run.status != RunStatus.crashed) OutputCard(run: run),
         SectionCard(
           title: 'Setup',

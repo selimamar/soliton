@@ -6,6 +6,7 @@ import '../../../models/run.dart';
 import '../../../shared/clock.dart';
 import '../../../shared/formatters.dart';
 import '../../../shared/queue_text.dart';
+import '../../../shared/widgets/agent_badge.dart';
 import '../../../shared/widgets/loss_change.dart';
 import '../../../shared/widgets/section_card.dart';
 import '../../../shared/widgets/sparkline.dart';
@@ -142,9 +143,16 @@ class RunCard extends StatelessWidget {
               if (!crashed) LossChange(run: run, style: small),
             ],
           ),
-          if (run.tags.isNotEmpty) ...[
+          if (run.tags.isNotEmpty || run.agent != null) ...[
             const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 4, children: [for (final tag in run.tags) TagLabel(tag)]),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (run.agent case final agent?) AgentBadge(agent, tooltip: startedBy(agent)),
+                for (final tag in run.tags) TagLabel(tag),
+              ],
+            ),
           ],
           if (run.notes.trim().isNotEmpty) ...[
             const SizedBox(height: 6),

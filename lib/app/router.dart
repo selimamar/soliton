@@ -16,6 +16,7 @@ import '../features/runs_list/runs_list_screen.dart';
 import '../features/settings/server_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/settings/storage_screen.dart';
+import '../features/settings/agents_screen.dart';
 import '../features/sweep/sweep_screen.dart';
 import 'sections_shell.dart';
 
@@ -30,6 +31,7 @@ import 'sections_shell.dart';
 ///   /settings             settings
 ///   /settings/server      connect to a server
 ///   /settings/storage     space runs take, thinning old ones
+///   /settings/agents      coding agents' tokens and what they did
 ///   /compute              simulations
 ///   /compute/:id          a simulation; ?tab=diagnostics (or fields,
 ///                         system) opens on that tab
@@ -101,6 +103,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                     parentNavigatorKey: root,
                     path: 'storage',
                     builder: (context, state) => const StorageScreen(),
+                  ),
+                  GoRoute(
+                    parentNavigatorKey: root,
+                    path: 'agents',
+                    builder: (context, state) => const AgentsScreen(),
                   ),
                 ],
               ),

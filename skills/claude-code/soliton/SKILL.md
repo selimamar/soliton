@@ -1,6 +1,6 @@
 ---
 name: soliton
-description: "Add Soliton monitoring to a computation so it can be followed live in the Soliton app: training scripts (PyTorch or not), Python simulations and solvers, and any other program (compiled solvers, community codes, MPI jobs, shell pipelines) run through Slurm on Sherlock or another cluster, on Modal, a cloud machine or locally. Use whenever writing, editing, wrapping or submitting such a computation or its job script, even if the user doesn't mention Soliton, unless they say not to. Also use to read monitored runs back for analysis, figures or results tables (soliton.runs())."
+description: "Add Soliton monitoring to a computation so it can be followed live in the Soliton app: training scripts (PyTorch or not), Python simulations and solvers, and any other program (compiled solvers, community codes, MPI jobs, shell pipelines) run through Slurm on Sherlock or another cluster, on Modal, a cloud machine or locally. Use whenever writing, editing, wrapping or submitting such a computation or its job script, even if the user doesn't mention Soliton, unless they say not to. Also use to read monitored runs back for analysis, figures or results tables (soliton.runs()), to debug a monitored run that crashed or misbehaves, to check whether settings were tried already, and to work through Soliton board cards assigned to you (the soliton MCP server)."
 ---
 
 # Soliton: make every computation show up in the app
@@ -25,6 +25,15 @@ them when something here isn't enough.
   work around it. `SOLITON_TOKEN` may be a job token that can add runs but
   not read them (the server answers 403 to reads); that's fine too, never ask
   for the main token to get around it.
+- **Three kinds of token, each for one thing.** The **main** token is the
+  user's, for the app. The **job** token sits in job environments
+  (`SOLITON_TOKEN` in `~/.soliton_env`) and only sends run data. An
+  **agent** token is yours (`~/.soliton_agent_env`, section 6): it reads
+  runs and the board and, with Agent access, writes notes, cards and
+  suggested runs, but it can't send run data, so never put it in
+  `SOLITON_TOKEN` or a job script. Runs you launch still send with the job
+  environment's token; your badge comes from detecting you, not from a
+  token.
 - **No secrets on the command line or in job scripts.** The logger records
   both (and the git commit) so the user can rerun the run from the app; it
   hides values named like a token, password, secret or key, but keep secrets
@@ -39,6 +48,10 @@ them when something here isn't enough.
   Python wait for the GPU: in fast loops, log every 10–50 steps.
 - **Say what you added** in your reply: the run's name, where it reports
   (server or offline), and how the user can find it in the app.
+- **Say it was you.** Runs record which agent started them (a badge in the
+  app). Claude Code is recognised by itself; in a job script submitted over
+  SSH (Sherlock), add `export SOLITON_AGENT=claude
+  SOLITON_AGENT_PROJECT=<this repository's name>` next to `SOLITON_DIR`.
 
 ## 1. Which kind of computation is it?
 
@@ -317,6 +330,7 @@ In the job script:
 ml python/3.12.1                        # any Python >= 3.9; or the env the job already uses
 export PYTHONPATH="$HOME/soliton/logger/src${PYTHONPATH:+:$PYTHONPATH}"   # prepend, never replace
 export SOLITON_DIR="$SCRATCH/soliton-runs"                               # local copy first
+export SOLITON_AGENT=claude SOLITON_AGENT_PROJECT=<repository>           # the app's badge: who ran it
 if [ -f "$HOME/soliton-server/env.sh" ]; then source "$HOME/soliton-server/env.sh"   # test server job
 elif [ -f "$HOME/.soliton_env" ]; then source "$HOME/.soliton_env"                   # a public server
 else export SOLITON_MODE=offline; fi
@@ -383,7 +397,11 @@ installed in the wrapper's Python; otherwise they cover the wrapper alone.
 
 ## 4. Check it works
 
-Run a very short version first (a few hundred steps, a tiny grid, or the
+First `python3 -m soliton doctor <script> <job script>` (logger on
+`PYTHONPATH`): it reads them, runs nothing, and lists what the monitoring is
+missing (`total_steps`, `run.should_stop()`, `exec python` and `--signal`
+for SIGTERM, a token in the code, ...), each with the fix. Fix the warnings
+("!"); mention the rest if they matter. Then run a very short version first (a few hundred steps, a tiny grid, or the
 real job with a short time limit) and check that the run arrived:
 
 ```bash
@@ -426,11 +444,50 @@ table.to_csv("results.csv")                              # or .to_pandas()
 max and best of a metric, `soliton.get_run(id)` one run. A run with `thinned_at`
 set was thinned out on the server (1,000 points per curve): say so if a
 figure needs every point. It needs the main
-token (the job token raises a `PermissionError` that says so): never put the
-main token in a job script or ask for it in the chat; if the shell has the
-job token, ask the user to run it where the main token is set.
+token or an agent token: with nothing in the environment, or the job token
+there, it reads with `~/.soliton_agent_env` (section 6). Never put a token
+in a job script or ask for one in the chat; if there is no agent token,
+ask the user to set one up (section 6) or to run it where the main token
+is set.
 
 Asked to back up the runs, use `soliton-server --backup <folder>` on the
 server's machine (safe while the server runs, never overwrites a file), or
 point the user to Settings → Storage → Download a backup; never `cp` the
 live `soliton.db`, and keep the copy private (it holds everything logged).
+
+## 6. The user's runs and board, as tools: `soliton mcp`
+
+If the `soliton` MCP server is connected (its tools: `list_runs`,
+`run_bundle`, `similar_runs`, `list_cards`, ...), use it rather than curl
+or screenshots:
+
+- **Debugging a run** (crashed, diverged, slow, odd curves): `run_bundle`
+  first. It has the status and message, health warnings, settings, the
+  Slurm jobs, the machine, Reproduce (git commit, dirty files, command, job
+  script), the last 80 lines printed with the traceback, each metric's last
+  values and the monitoring checks. Check out the run's commit before
+  reading its code.
+- **Before launching** a run or a sweep: `similar_runs` with its settings
+  (or the run it varies). If the same settings ran already, say so and how
+  it went instead of running it again, unless the user wants a repeat.
+- **Work the user assigned you** is on the board: `list_cards` with
+  `assigned_to_me`. Move a card to `running` when you submit its job, link
+  the runs it made (`link_runs`), tick its checklist, and move it to `done`
+  with a `note` saying what you found. Notes are added under the user's,
+  signed; nothing is deleted. A follow-up you find goes on a new card
+  (`add_card`) rather than into the reply alone.
+- **What you found about a run** goes on it: `add_run_note` (shown under
+  the user's own note, with your name).
+- **An idea for the next run**: `suggest_run` with the parent run, the
+  settings to change and why. It appears in the app's family tree until the
+  user sends it to an agent (a board card) or dismisses it; it launches
+  nothing, so don't launch it yourself as well.
+- A tool answering that the token can only read means a **Read only** agent
+  token: tell the user what you would have written instead.
+
+If it isn't connected and the user wants it: they make an agent token in
+the app (**Settings → Agents → New agent token**), then run, in a terminal
+they type in, `python3 -m soliton setup --agent --server <address>` (it
+asks for the token at a hidden prompt and saves `~/.soliton_agent_env`),
+and `claude mcp add soliton -- python3 -m soliton mcp`. Never ask for the
+token in the chat. `soliton.runs()` (section 5) reads with that file too.

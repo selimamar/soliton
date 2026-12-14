@@ -1,3 +1,4 @@
+import '../../models/agent.dart';
 import '../../models/dataset.dart';
 import '../../models/field_snapshot.dart';
 import '../../models/layer_stats.dart';
@@ -8,6 +9,7 @@ import '../../models/run_output.dart';
 import '../../models/logged_image.dart';
 import '../run_repository.dart';
 import '../tags.dart';
+import 'mock_agents.dart';
 import 'mock_runs.dart';
 import 'mock_datasets.dart';
 import 'mock_output.dart';
@@ -23,17 +25,40 @@ class MockRunRepository implements RunRepository {
 
   static List<MockRun> _build(DateTime now) => [
     for (final r in [...buildMockRuns(now), ...buildMockSimulations(now)])
-      if (mockRunDatasets(r.run.id) case final datasets when datasets.isNotEmpty)
-        MockRun(
-          run: Run.fromJson({...r.run.toJson(), 'datasets': datasets}),
-          metrics: r.metrics,
-          layerStats: r.layerStats,
-          fields: r.fields,
-          extras: r.extras,
-        )
-      else
-        r,
+      _withAgent(_withDatasets(r), now),
   ];
+
+  static MockRun _withDatasets(MockRun mock) {
+    final datasets = mockRunDatasets(mock.run.id);
+    if (datasets.isEmpty) return mock;
+    return MockRun(
+      run: Run.fromJson({...mock.run.toJson(), 'datasets': datasets}),
+      metrics: mock.metrics,
+      layerStats: mock.layerStats,
+      fields: mock.fields,
+      extras: mock.extras,
+    );
+  }
+
+  /// [mock] with the coding agent that started it and the notes agents
+  /// wrote on it, for the few demo runs an agent started.
+  static MockRun _withAgent(MockRun mock, DateTime now) {
+    final agent = mockRunAgent(mock.run.id);
+    final notes = mockAgentNotes(mock.run.id, now);
+    if (agent == null && notes.isEmpty) return mock;
+    final json = mock.run.toJson();
+    return MockRun(
+      run: Run.fromJson({
+        ...json,
+        'system': {...?(json['system'] as Map<String, Object?>?), 'agent': ?agent?.toJson()},
+        'agentNotes': [for (final note in notes) note.toJson()],
+      }),
+      metrics: mock.metrics,
+      layerStats: mock.layerStats,
+      fields: mock.fields,
+      extras: mock.extras,
+    );
+  }
 
   final _builtAt = DateTime.now();
   final _deletedDatasets = <String>{};
@@ -233,6 +258,13 @@ class MockRunRepository implements RunRepository {
                 ),
           },
     };
+  }
+
+  @override
+  Future<List<RunCheck>> fetchChecks(String runId) async {
+    await Future<void>.delayed(latency);
+    final mock = _find(runId);
+    return mockChecks(_withEdits(mock.run), mock.metrics);
   }
 
   MockRun _find(String runId) =>

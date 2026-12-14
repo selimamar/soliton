@@ -9,6 +9,7 @@ import '../../models/run.dart';
 import '../../shared/clock.dart';
 import '../../shared/search.dart';
 import '../../shared/selection.dart';
+import '../../shared/widgets/agent_badge.dart';
 import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/connection_banner.dart';
 import '../../shared/widgets/delete_dialog.dart';
@@ -290,6 +291,10 @@ class SimulationCard extends ConsumerWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
+                            if (run.agent case final agent?) ...[
+                              const SizedBox(height: 4),
+                              AgentBadge(agent, tooltip: startedBy(agent)),
+                            ],
                           ],
                         ),
                       ),

@@ -34,6 +34,7 @@ from ._datasets import Dataset
 from ._output import OutputCapture
 from ._datasets import describe as describe_dataset
 from ._datasets import upload as upload_dataset
+from ._agent import agent_info
 from ._repro import capture_code as _capture_code_setting
 from ._repro import reproducibility_info
 from ._system import SystemMonitor, framework_versions, system_info
@@ -659,6 +660,12 @@ def _system_info(price_per_hour: Optional[float] = None, code: bool = True) -> d
         info = {}
     if price_per_hour is not None:
         info["pricePerHour"] = price_per_hour
+    try:
+        agent = agent_info()
+    except Exception:
+        agent = None
+    if agent:
+        info["agent"] = agent  # The coding agent that started it (_agent.py).
     if code:
         try:
             info["repro"] = reproducibility_info()

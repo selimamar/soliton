@@ -187,7 +187,8 @@ List<(Run, RunScore)> rankRuns(
 }
 
 /// What a search in the runs (or simulations) list looks through: the
-/// name, project, host, tags, notes, model, dataset and PDE.
+/// name, project, host, tags, notes, model, dataset and PDE, and the agent
+/// that started it (its provider, name and project).
 List<String?> runSearchFields(Run run) => [
   run.name,
   run.project,
@@ -198,4 +199,5 @@ List<String?> runSearchFields(Run run) => [
   ...run.datasets,
   datasetOf(run),
   pdeOf(run),
+  ...?run.agent?.searchFields,
 ];

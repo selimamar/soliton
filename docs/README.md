@@ -17,7 +17,9 @@
 - **[Releasing](releasing.md)**: publishing the app for the Mac (Homebrew)
   and Android (APK), and what Windows and Linux would need.
 - **[For coding agents](for-agents.md)**: how Soliton works and how to add
-  monitoring to any computation.
+  monitoring to any computation; agent tokens and which token is which;
+  `soliton mcp`, which gives an agent your runs and board as tools; and
+  `soliton doctor`, which checks monitoring code.
 
 Reference: the [logger](../logger/README.md), the
 [server](../server/README.md), and the [agent skills](../skills/README.md)

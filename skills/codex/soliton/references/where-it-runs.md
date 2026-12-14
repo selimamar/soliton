@@ -27,6 +27,7 @@ In the job script:
 ml python/3.12.1                        # any Python >= 3.9; or the env the job already uses
 export PYTHONPATH="$HOME/soliton/logger/src${PYTHONPATH:+:$PYTHONPATH}"   # prepend, never replace
 export SOLITON_DIR="$SCRATCH/soliton-runs"                               # local copy first
+export SOLITON_AGENT=openai SOLITON_AGENT_PROJECT=<repository>           # the app's badge: who ran it
 if [ -f "$HOME/soliton-server/env.sh" ]; then source "$HOME/soliton-server/env.sh"   # test server job
 elif [ -f "$HOME/.soliton_env" ]; then source "$HOME/.soliton_env"                   # a public server
 else export SOLITON_MODE=offline; fi

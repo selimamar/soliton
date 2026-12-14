@@ -12,6 +12,7 @@ import '../../data/services/saved_servers.dart';
 import '../../models/board_card.dart';
 import '../../models/run.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/agent_badge.dart';
 import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/connection_banner.dart';
 import 'board_dialogs.dart';
@@ -764,7 +765,15 @@ class BoardCardTile extends ConsumerWidget {
     final card = placed.card;
     final done = card.column == BoardColumn.done;
 
-    final chips = <Widget>[];
+    final chips = <Widget>[
+      if (card.assignee case final assignee?)
+        AgentBadge(
+          assignee.agent,
+          text: assignee.removed ? 'Removed agent' : null,
+          tooltip: assignee.removed ? 'Its token was deleted' : 'Assigned to ${assignee.label}',
+          faded: assignee.removed,
+        ),
+    ];
     for (final link in card.links) {
       final id = BoardLinks.pooledId(placed, link, servers);
       final run = id == null ? null : runs[id];

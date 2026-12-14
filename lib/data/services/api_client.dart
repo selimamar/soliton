@@ -79,9 +79,18 @@ class ApiClient {
   Future<Object?> getJson(String path, {Map<String, String>? query}) =>
       _send(() => _http.get(connection.api(path, query), headers: _headers));
 
-  /// Asks the server to do something (no body); returns its answer.
-  Future<Object?> postJson(String path, {Map<String, String>? query}) =>
-      _send(() => _http.post(connection.api(path, query), headers: _headers));
+  /// Asks the server to do something (with [body] as JSON, if given);
+  /// returns its answer.
+  Future<Object?> postJson(String path, {Map<String, String>? query, Map<String, Object?>? body}) =>
+      _send(
+        () => body == null
+            ? _http.post(connection.api(path, query), headers: _headers)
+            : _http.post(
+                connection.api(path, query),
+                headers: {..._headers, 'Content-Type': 'application/json'},
+                body: jsonEncode(body),
+              ),
+      );
 
   /// Changes part of a resource; returns the server's answer.
   Future<Object?> patchJson(String path, Map<String, Object?> body) => _send(

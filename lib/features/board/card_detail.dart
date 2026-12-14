@@ -4,12 +4,15 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/router.dart';
 import '../../app/routes.dart';
 import '../../app/theme.dart';
+import '../../data/agent_providers.dart';
 import '../../data/board_providers.dart';
 import '../../data/providers.dart';
 import '../../data/services/saved_servers.dart';
+import '../../models/agent.dart';
 import '../../models/board_card.dart';
 import '../../models/run.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/agent_badge.dart';
 import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/section_icons.dart';
 import 'board_dialogs.dart';
@@ -290,6 +293,13 @@ class _CardDetailState extends ConsumerState<CardDetail> {
               ),
           ],
         ),
+        if (_AgentPicker.showsFor(ref, placed)) ...[
+          heading('Agent'),
+          _AgentPicker(
+            placed: placed,
+            onChanged: (assignee) => _change((c) => c.copyWith(assignee: () => assignee)),
+          ),
+        ],
         heading('Notes'),
         TextField(
           controller: _notes,
@@ -429,6 +439,76 @@ class _CardDetailState extends ConsumerState<CardDetail> {
             onPressed: _delete,
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// Which agent works on the card: one of its server's agent tokens with
+/// agent access, or none. Shown when the server has agent tokens, or the
+/// card is assigned.
+class _AgentPicker extends ConsumerWidget {
+  const _AgentPicker({required this.placed, required this.onChanged});
+
+  final PlacedCard placed;
+  final ValueChanged<CardAssignee?> onChanged;
+
+  static bool showsFor(WidgetRef ref, PlacedCard placed) =>
+      placed.card.assignee != null ||
+      (ref.watch(agentTokensProvider(placed.server?.id)).value?.isNotEmpty ?? false);
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final current = placed.card.assignee;
+    final tokens = ref.watch(assignableAgentsProvider(placed.server?.id)).value ?? const [];
+    final options = [
+      for (final token in tokens) CardAssignee.of(token),
+      // Removed, or a token that can only read now.
+      if (current != null && !tokens.any((t) => t.id == current.id)) current,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButton<String?>(
+          value: current?.id,
+          isExpanded: true,
+          hint: const Text('None'),
+          items: [
+            const DropdownMenuItem(value: null, child: Text('None')),
+            for (final option in options)
+              DropdownMenuItem(
+                value: option.id,
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        option.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: option.removed
+                            ? TextStyle(color: theme.colorScheme.onSurfaceVariant)
+                            : null,
+                      ),
+                    ),
+                    if (!option.removed) ...[
+                      const SizedBox(width: 8),
+                      Flexible(child: AgentBadge(option.agent, tooltip: '')),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+          onChanged: (id) {
+            if (id == current?.id) return;
+            onChanged(id == null ? null : options.firstWhere((o) => o.id == id));
+          },
+        ),
+        if (tokens.isEmpty)
+          Text(
+            'No agent token with agent access on this server: make one in Settings → Agents.',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
       ],
     );
   }

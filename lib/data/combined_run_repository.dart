@@ -1,3 +1,4 @@
+import '../models/agent.dart';
 import '../models/dataset.dart';
 import '../models/field_snapshot.dart';
 import '../models/layer_stats.dart';
@@ -151,6 +152,10 @@ class CombinedRunRepository implements RunRepository {
     );
     return Map.fromEntries(all);
   }
+
+  @override
+  Future<List<RunCheck>> fetchChecks(String runId) =>
+      _onServer(runId, (_, repository, id) => repository.fetchChecks(id));
 
   @override
   Future<RunOutput> fetchOutput(String runId) =>

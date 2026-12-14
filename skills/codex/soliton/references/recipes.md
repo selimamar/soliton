@@ -129,9 +129,11 @@ table.to_csv("results.csv")                              # or .to_pandas()
 max and best of a metric, `soliton.get_run(id)` one run. A run with `thinned_at`
 set was thinned out on the server (1,000 points per curve): say so if a
 figure needs every point. It needs the main
-token (the job token raises a `PermissionError` that says so): never put the
-main token in a job script or ask for it in the chat; if the shell has the
-job token, ask the user to run it where the main token is set.
+token or an agent token (the job token alone raises a `PermissionError` that
+says so): never put the main token in a job script or ask for any token in the chat. With nothing in
+the environment, or the job token there, it reads with an agent token from
+`~/.soliton_agent_env` (`soliton setup --agent`, see agents.md); without one,
+ask the user to set it up or to run it where the main token is set.
 
 Asked to back up the runs, use `soliton-server --backup <folder>` on the
 server's machine (safe while the server runs, never overwrites a file), or

@@ -8,9 +8,11 @@
         plt.plot(curve.steps, curve.values, label=run.name)
     runs.table(["val/rel_l2"]).to_pandas()        # one row per run
 
-Reading needs the server's main token (the job token can only add runs), so
-use it on the machine you analyse on, never in job scripts. Standard library
-only; `to_pandas()` needs pandas.
+Reading needs the server's main token or an agent token (the app's Settings
+→ Agents; the job token can only add runs): SOLITON_SERVER and SOLITON_TOKEN,
+else ~/.soliton_agent_env (`soliton setup --agent`). Use it on the machine
+you analyse on, never in job scripts. Standard library only; `to_pandas()`
+needs pandas.
 """
 
 from __future__ import annotations
@@ -39,9 +41,10 @@ _HIGHER = re.compile(r"acc|f1|auc|precision|recall|score|psnr|ssim|iou|r2|reward
 _LOWER = re.compile(r"loss|err|l2|mse|mae|rmse|nll|perplexity|ppl|time|_s$", re.IGNORECASE)
 
 _JOB_TOKEN = (
-    "reading runs needs the server's main token, and SOLITON_TOKEN is the job token, which "
-    "can only add runs. Use the main token where you analyse (e.g. pass token=... or set "
-    "SOLITON_TOKEN in that shell), never in job scripts"
+    "reading runs needs the server's main token or an agent token, and SOLITON_TOKEN is the "
+    "job token, which can only add runs. Make an agent token in the app (Settings → Agents) "
+    "and save it with `soliton setup --agent` (read from ~/.soliton_agent_env), or use the "
+    "main token where you analyse; never in job scripts"
 )
 
 
@@ -68,11 +71,17 @@ def _time(value: Any) -> Optional[datetime]:
 
 class _Reader:
     def __init__(self, server: Optional[str], token: Optional[str], timeout: float = 60) -> None:
+        self._given = bool(server or token)
         server = server or os.environ.get("SOLITON_SERVER")
         token = token or os.environ.get("SOLITON_TOKEN")
         if not server or not token:
-            raise ValueError("reading runs needs a server and its main token: set SOLITON_SERVER "
-                             "and SOLITON_TOKEN, or pass server=... and token=...")
+            agent = _agent_credentials()
+            if agent is None or self._given:
+                raise ValueError("reading runs needs a server and its main token or an agent "
+                                 "token: set SOLITON_SERVER and SOLITON_TOKEN, pass server=... "
+                                 "and token=..., or run `soliton setup --agent`")
+            server, token = agent
+            self._given = True  # Nothing else to fall back to.
         self.server = server.rstrip("/")
         self._token = token
         self._timeout = timeout
@@ -89,6 +98,11 @@ class _Reader:
             if error.code == 401:
                 raise PermissionError(f"the server at {self.server} rejected the token") from None
             if error.code == 403 and "job token" in detail.lower():
+                agent = None if self._given else _agent_credentials()
+                if agent is not None:  # The environment has the job token: use the agent's.
+                    self._given = True
+                    self.server, self._token = agent[0].rstrip("/"), agent[1]
+                    return self.get(path, params)
                 raise PermissionError(_JOB_TOKEN) from None
             if error.code == 404 and detail == "Not Found":
                 # No such route, rather than no such run.
@@ -101,6 +115,16 @@ class _Reader:
         except (urllib.error.URLError, OSError) as error:
             reason = getattr(error, "reason", error)
             raise ConnectionError(f"can't reach {self.server}: {reason}") from None
+
+
+def _agent_credentials() -> Optional[Tuple[str, str]]:
+    """The server and agent token `soliton setup --agent` saved, if any."""
+    from ._mcp import AGENT_FILE, read_env_file
+
+    values = read_env_file(__import__("pathlib").Path(os.path.expanduser(AGENT_FILE)))
+    if values.get("SOLITON_SERVER") and values.get("SOLITON_TOKEN"):
+        return values["SOLITON_SERVER"], values["SOLITON_TOKEN"]
+    return None
 
 
 def _detail(error: urllib.error.HTTPError) -> str:
@@ -299,8 +323,9 @@ def runs(project: Optional[str] = None, *, tags: Optional[Iterable[str]] = None,
 
     project, host: exact. tags: runs with all of them. status: "live",
     "finished", "crashed", "queued", or several. name: a pattern, e.g.
-    "fno-*". server, token: default SOLITON_SERVER, SOLITON_TOKEN; reading
-    needs the main token (the job token can only add runs).
+    "fno-*". server, token: default SOLITON_SERVER, SOLITON_TOKEN, else
+    ~/.soliton_agent_env; reading needs the main token or an agent token
+    (the job token can only add runs).
     """
     reader = _Reader(server, token)
     wanted_tags = set(tags or ())

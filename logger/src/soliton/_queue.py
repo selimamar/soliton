@@ -24,6 +24,7 @@ from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 OWN_OPTIONS = ("--name", "--project", "--id", "--server", "--token")
 
+from ._agent import agent_info as _agent_info
 from ._system import _iso, _slurm_time
 from ._util import RUN_ID, detect_host
 
@@ -119,15 +120,16 @@ def gpu_count(gres: str) -> int:
 
 
 def queued_run(slurm: Dict[str, str], name: str, project: str = "",
-               host: Optional[str] = None) -> dict:
-    """The run the server shows while the job waits."""
+               host: Optional[str] = None, agent: Optional[dict] = None) -> dict:
+    """The run the server shows while the job waits ([agent]: the coding
+    agent that submitted it, see _agent.py)."""
     return {
         "name": name,
         "project": project,
         "host": host or detect_host(),
         "startedAt": slurm.get("submitTime"),
         "queued": True,
-        "system": {"slurm": slurm},
+        "system": {"slurm": slurm, **({"agent": agent} if agent else {})},
     }
 
 
@@ -231,7 +233,7 @@ def _refresh_one(client, r: dict, jobs: Dict[str, Dict[str, str]], run: Runner,
     if job in jobs and jobs[job]["state"] in WAITING_STATES:
         slurm.update(describe_job(jobs[job], now))
         client.put_run(r["id"], {**queued_run(slurm, r["name"], r.get("project", ""),
-                                              r.get("host")),
+                                              r.get("host"), r["system"].get("agent")),
                                  "startedAt": slurm.get("submitTime") or r.get("startedAt"),
                                  "updateOnly": True})
         reason = f" ({slurm['reason']})" if slurm.get("reason") else ""
@@ -301,7 +303,7 @@ def sbatch_main(args, client_or_none, run: Runner = subprocess.run,
         # logger will find (and send) in the run's folder.
         key = run_key_for(run_id) if args.id else None
         client_or_none.put_run(run_id, queued_run(slurm, name, args.project or "",
-                                                  cluster_host(cluster)), key)
+                                                  cluster_host(cluster), _agent_info()), key)
     except Exception as error:  # The job is submitted either way.
         print(f"soliton: job {job} is submitted, but not shown as queued: {error}", file=sys.stderr)
         return 0

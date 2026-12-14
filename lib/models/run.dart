@@ -1,3 +1,4 @@
+import 'agent.dart';
 import 'health_warning.dart';
 import 'layer_info.dart';
 import 'model_flow.dart';
@@ -43,6 +44,7 @@ class Run {
     this.system,
     this.simulation,
     this.datasets = const [],
+    this.agentNotes = const [],
   });
 
   factory Run.fromJson(Map<String, Object?> json) => Run(
@@ -100,6 +102,11 @@ class Run {
     },
     datasets: List.unmodifiable([
       for (final id in (json['datasets'] as List?) ?? const []) id as String,
+    ]),
+    // Servers before agents don't send it.
+    agentNotes: List.unmodifiable([
+      for (final note in (json['agentNotes'] as List?) ?? const [])
+        if (note is Map<String, Object?>) AgentNote.fromJson(note),
     ]),
   );
 
@@ -178,6 +185,12 @@ class Run {
 
   /// The ids of the datasets it trains or is evaluated on.
   final List<String> datasets;
+
+  /// Notes coding agents wrote on it, oldest first (apart from [notes]).
+  final List<AgentNote> agentNotes;
+
+  /// The coding agent that started it, if one did (see [SystemInfo.agent]).
+  AgentInfo? get agent => system?.agent;
 
   /// The model's parameters: summed over its layer tree (`run.watch(model)`
   /// or `run.describe_model(model)`), or the total the script gave
@@ -307,6 +320,7 @@ class Run {
     'system': system?.toJson(),
     'simulation': simulation?.toJson(),
     'datasets': datasets,
+    'agentNotes': [for (final note in agentNotes) note.toJson()],
   };
 
   @override
@@ -338,7 +352,8 @@ class Run {
       other.notes == notes &&
       other.system == system &&
       other.simulation == simulation &&
-      deepListEquals(other.datasets, datasets);
+      deepListEquals(other.datasets, datasets) &&
+      deepListEquals(other.agentNotes, agentNotes);
 
   @override
   int get hashCode => Object.hashAll([
@@ -370,5 +385,6 @@ class Run {
     system,
     simulation,
     Object.hashAll(datasets),
+    Object.hashAll(agentNotes),
   ]);
 }

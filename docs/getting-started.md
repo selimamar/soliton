@@ -133,7 +133,21 @@ ln -s "$PWD/skills/codex/soliton" ~/.agents/skills/soliton          # Codex
 
 [skills/README.md](../skills/README.md) has the details. For other agents,
 copy the block at the end of [for-agents.md](for-agents.md) into your
-project's `AGENTS.md`.
+project's `AGENTS.md`. Runs an agent starts carry a badge with its provider
+and project ("Claude · fno-experiments").
+
+To let the agent also read your runs, debug a crash, check whether some
+settings ran already and work through board cards you assign it, give it
+its own token: **Settings → Agents → New agent token** (Read only, or Agent
+to also write notes, update cards and suggest runs; never delete), then in
+your terminal `soliton setup --agent --server <address>` (paste the token at
+the hidden prompt) and `claude mcp add soliton -- python3 -m soliton mcp`
+(or `codex mcp add ...`). What agents did is listed under Settings → Agents.
+That makes three kinds of token: the **main** token (yours, in the app), the
+**job** token (clusters, sends run data only) and one **agent** token per
+agent (reads, and with Agent access notes, cards and suggestions; runs an
+agent starts still send with the job token). Soliton calls no AI model
+itself: your agent does the thinking, on whatever plan you already use.
 
 ### By hand
 
@@ -283,6 +297,10 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
   the board shows one column at a time: the tabs above the lanes pick it,
   and dropping a card on a tab moves it there. There is one board for all your
   servers: each card is saved on one of them, and every device sees it.
+  **Assign a card to an agent** (the Agent picker on the card, from your
+  agent tokens): the agent finds it with `soliton mcp`, moves it to Running
+  when it submits, links the runs it makes, ticks the checklist and adds a
+  signed note with what it found; your own notes stay as you wrote them.
 - **See all your work at once**: the Overview section, over the last 30
   or 90 days or since your first run. Totals at the top (runs, compute
   hours, rough cost, crashes; a compute hour is one GPU for an hour, or
@@ -310,7 +328,17 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
   ("Width 32 → 64"); a filled dot beat its parent, a hollow one didn't,
   a red one crashed, and the ringed one is the best. Tap a project or a
   run to open it. Give runs that belong
-  together the same `project` and they share a row and a tree.
+  together the same `project` and they share a row and a tree. Runs an
+  agent suggests trying next show faded under the run they grow from; tap
+  one for the change and why, then **Send to agent** (a card in To do,
+  assigned to it) or **Dismiss**.
+- **Agents** (Settings → Agents): a token per coding agent, with its
+  provider, project and access (Read only, or Agent: notes, cards,
+  suggestions; never delete), and the **Activity**: runs agents started,
+  notes they wrote, cards they moved, runs they suggested. A run an agent
+  started has a badge ("Claude · fno-experiments"); its notes show on its
+  Overview under yours, and a **Monitoring** card there lists what its
+  monitoring is missing (e.g. no total steps, Stop ignored), with the fix.
 - **The farm**: the egg button on the runs list shows the runs as a farm,
   finished runs as animals as big as their models, live runs as eggs that
   hatch when they finish. Pick an animal for each model family (a moose for

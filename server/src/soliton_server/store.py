@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .db import (
     BoardCardRow,
+    RunAgentNoteRow,
     DatasetRow,
     DatasetUseRow,
     FieldRow,
@@ -114,6 +115,14 @@ def run_key_hash(key: str) -> str:
 
 
 class DatasetNotFound(Exception):
+    pass
+
+
+class CardNotFound(Exception):
+    pass
+
+
+class SuggestionNotFound(Exception):
     pass
 
 
@@ -722,7 +731,7 @@ class Store:
             for table in (MetricPointRow, LayerPointRow, LayerRow, FieldRow, RunItemRow,
                           RunNotesRow, RunSystemRow, RunSimulationRow, DatasetUseRow,
                           RunOutputRow, RunResumeRow, RunStopRow, RunJobRow, RunKeyRow,
-                          RunHealthRow, RunThinRow, ImageRow):
+                          RunHealthRow, RunThinRow, ImageRow, RunAgentNoteRow):
                 session.execute(delete(table).where(table.run_id == run_id))
             session.delete(row)
             return change
@@ -1531,7 +1540,28 @@ class Store:
                 select(DatasetUseRow.dataset_id).where(DatasetUseRow.run_id == row.id)
                 .order_by(DatasetUseRow.dataset_id)
             )),
+            # Notes agents wrote on it (apart from the person's), oldest first.
+            "agentNotes": [
+                {"seq": n.seq, "at": iso(n.at), "agent": n.agent, "provider": n.provider,
+                 "project": n.project, "text": n.text}
+                for n in session.scalars(select(RunAgentNoteRow).where(
+                    RunAgentNoteRow.run_id == row.id).order_by(RunAgentNoteRow.seq))
+            ],
         }
+
+    HEADLINE_METRICS = ("val/rel_l2", "val/loss", "train/loss")
+
+    @classmethod
+    def _headline(cls, session: Session, run_id: str) -> tuple[str | None, float | None]:
+        """The metric runs are judged by (val/rel_l2, else val/loss, else
+        train/loss, as the app's family tree) and its lowest finite value."""
+        for name in cls.HEADLINE_METRICS:
+            best = session.scalar(select(func.min(MetricPointRow.value)).where(
+                MetricPointRow.run_id == run_id, MetricPointRow.name == name,
+                MetricPointRow.code == 0))
+            if best is not None:
+                return name, best
+        return None, None
 
     # The board ------------------------------------------------------------
 
@@ -1546,7 +1576,7 @@ class Store:
     def put_board_card(self, card_id: str, body: BoardCardIn) -> dict:
         """Adds a card, or replaces it (the app sends it whole)."""
         now = self._clock()
-        info = body.model_dump(include={"notes", "checklist", "links", "tag", "due"})
+        info = body.model_dump(include={"notes", "checklist", "links", "tag", "due", "assignee"})
         with self._sessions.begin() as session:
             row = session.get(BoardCardRow, card_id)
             if row is None:

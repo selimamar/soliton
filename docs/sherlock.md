@@ -94,6 +94,12 @@ export SOLITON_DIR=$SCRATCH/soliton-runs   # where runs are saved first
 exec python train.py                           # calls soliton.init(...), run.log(...)
 ```
 
+`soliton doctor job.sbatch train.py` checks a job script and its training
+script before you submit (`exec`, `--signal`, `SOLITON_DIR`, `total_steps`,
+`run.should_stop()`, ...). When a coding agent writes and submits the job
+over SSH, it adds `export SOLITON_AGENT=claude SOLITON_AGENT_PROJECT=<its
+repository>` (or `openai`, ...), so the run shows which agent started it.
+
 Runs show "Sherlock" as their host (from Slurm's cluster name). The local
 copy in `$SCRATCH` is only a buffer: the server keeps the run, and Sherlock
 purges `$SCRATCH` files after 90 days without changes.

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/agent.dart';
 import '../models/dataset.dart';
 import '../models/field_snapshot.dart';
 import '../models/layer_stats.dart';
@@ -9,6 +10,7 @@ import '../models/run.dart';
 import '../models/run_insights.dart';
 import '../models/run_output.dart';
 import '../models/logged_image.dart';
+import 'agent_repository.dart';
 import 'api_run_repository.dart';
 import 'combined_run_repository.dart';
 import 'empty_run_repository.dart';
@@ -206,6 +208,7 @@ Duration? retryDataRequest(int retryCount, Object error) {
   if (error is RunNotFoundException ||
       error is DatasetNotFoundException ||
       error is FieldNotFoundException ||
+      error is AgentsNotSupportedException ||
       error is UnauthorizedException) {
     return null;
   }
@@ -315,6 +318,12 @@ final evalsProvider = FutureProvider.autoDispose.family<List<LoggedSeries<EvalSt
 
 final curvesProvider = FutureProvider.autoDispose.family<List<LoggedSeries<CurveStep>>, String>(
   (ref, runId) => ref.watch(runRepositoryProvider).fetchCurves(runId),
+  retry: retryDataRequest,
+);
+
+/// What a run's monitoring is missing (the Overview's Monitoring card).
+final runChecksProvider = FutureProvider.autoDispose.family<List<RunCheck>, String>(
+  (ref, runId) => ref.watch(runRepositoryProvider).fetchChecks(runId),
   retry: retryDataRequest,
 );
 

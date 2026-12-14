@@ -9,6 +9,11 @@ token, for clusters; or the server's main token), and paste it at the
 prompt. The token is checked with the server before anything is saved.
 The file is readable by you only; other lines in it are kept. Job scripts
 then `source ~/.soliton_env`.
+
+    soliton setup --agent --server https://runs.example.com
+
+does the same for a coding agent: paste an agent token (Settings → Agents
+in the app), saved to ~/.soliton_agent_env, where `soliton mcp` reads it.
 """
 
 from __future__ import annotations
@@ -26,11 +31,13 @@ from typing import Callable, List, Optional, Tuple
 from ._util import urlopen
 
 DEFAULT_FILE = "~/.soliton_env"
+AGENT_FILE = "~/.soliton_agent_env"  # Where `soliton mcp` reads its server and token.
 
 # What the server says of a token (see check_token).
 MAIN, JOB, WRONG, THROTTLED, UNREACHABLE, NOT_SOLITON, REDIRECTED = (
     "main", "job", "wrong", "throttled", "unreachable", "not-soliton", "redirected",
 )
+READ, AGENT, OLD_SERVER = "read", "agent", "old-server"  # Agent tokens (check_agent_token).
 
 
 _LOCAL = ("localhost", "127.0.0.1", "[::1]")
@@ -72,6 +79,38 @@ def check_token(server: str, token: str, timeout: float = 15) -> Tuple[str, str]
         return NOT_SOLITON, f"HTTP {error.code}"
     except (urllib.error.URLError, OSError, ValueError) as error:
         return UNREACHABLE, str(getattr(error, "reason", error))
+
+
+def check_agent_token(server: str, token: str, timeout: float = 15) -> Tuple[str, str]:
+    """As check_token, for `soliton setup --agent`: READ or AGENT (an agent
+    token, with its name as detail), MAIN, JOB, or what went wrong;
+    OLD_SERVER for a server without agent tokens yet."""
+    request = urllib.request.Request(
+        server + "/api/agents/me",
+        headers={"Authorization": f"Bearer {token}", "User-Agent": "soliton-logger"},
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors="replace")
+        if 300 <= error.code < 400:
+            return REDIRECTED, error.headers.get("Location", "") if error.headers else ""
+        if error.code == 403 and "job token" in detail:
+            return JOB, ""
+        if error.code == 404:
+            return OLD_SERVER, ""
+        if error.code == 401:
+            return WRONG, ""
+        if error.code == 429:
+            return THROTTLED, ""
+        return NOT_SOLITON, f"HTTP {error.code}"
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        return UNREACHABLE, str(getattr(error, "reason", error))
+    access = body.get("access") if isinstance(body, dict) else None
+    if access in (READ, AGENT):
+        return access, str(body.get("name") or "")
+    return (MAIN, "") if access == MAIN else (NOT_SOLITON, "")
 
 
 def env_lines(existing: str, server: str, token: str) -> str:
@@ -116,15 +155,20 @@ def run_setup(server: Optional[str], file: str = DEFAULT_FILE, check: bool = Tru
               ask: Callable[[str], str] = input,
               ask_secret: Callable[[str], str] = getpass.getpass,
               say: Callable[[str], None] = print,
-              checker: Callable[[str, str], Tuple[str, str]] = check_token,
-              stdin_token: Optional[str] = None) -> int:
-    """`soliton setup`. Returns the exit code."""
+              checker: Optional[Callable[[str, str], Tuple[str, str]]] = None,
+              stdin_token: Optional[str] = None, agent: bool = False) -> int:
+    """`soliton setup` ([agent]: `--agent`). Returns the exit code."""
+    checker = checker or (check_agent_token if agent else check_token)
     server = normalize_server(server or ask("Soliton server address (e.g. https://runs.example.com): "))
     if not server:
         say("soliton setup: no server address given")
         return 2
-    say("Copy the token from the app: Settings → Advanced security → Separate token for jobs\n"
-        "(for clusters), or the server's main token. Nothing shows while you paste.")
+    if agent:
+        say("Copy the agent token from the app: Settings → Agents → New agent token\n"
+            "(it starts with sa_). Nothing shows while you paste.")
+    else:
+        say("Copy the token from the app: Settings → Advanced security → Separate token for jobs\n"
+            "(for clusters), or the server's main token. Nothing shows while you paste.")
     token = (stdin_token if stdin_token is not None else ask_secret("Paste the Soliton token: ")).strip()
     if not token:
         say("soliton setup: no token given; nothing saved")
@@ -143,7 +187,12 @@ def run_setup(server: Optional[str], file: str = DEFAULT_FILE, check: bool = Tru
                     "Nothing saved.",
         NOT_SOLITON: f"{server} answered, but not as a Soliton server{f' ({detail})' if detail else ''}. "
                      "Nothing saved.",
+        OLD_SERVER: f"{server} is older than this logger and has no agent tokens yet: update "
+                    "it (git pull, then restart it). Nothing saved.",
     }
+    if agent and kind == JOB:
+        messages[JOB] = ("This is the job token, which can't read runs: make an agent token in "
+                         "the app (Settings → Agents). Nothing saved.")
     if kind in messages:
         say(messages[kind])
         return 1
@@ -153,6 +202,18 @@ def run_setup(server: Optional[str], file: str = DEFAULT_FILE, check: bool = Tru
     shown = file if file.startswith("~") else str(path)
     if not check:
         say(f"Saved {shown} (not checked with the server).")
+    elif kind in (READ, AGENT):
+        what = ("reads runs, data and the board" if kind == READ else
+                "reads runs, data and the board, writes notes, updates cards, suggests runs")
+        say(f"Agent token{f' ({detail})' if detail else ''}: works, {what}. Saved {shown}.\n"
+            "Connect your agent: claude mcp add soliton -- python3 -m soliton mcp\n"
+            "             (Codex: codex mcp add soliton -- python3 -m soliton mcp)")
+        return 0
+    elif agent:
+        say(f"Main token: works. Saved {shown}.\n"
+            "It can do everything, delete included: an agent token (Settings → Agents) "
+            "lets an agent read and help without that.")
+        return 0
     elif kind == JOB:
         say(f"Job token: works. Saved {shown}.\n"
             "Jobs can add runs and update their own; your app keeps the main token.")
@@ -168,4 +229,7 @@ def main(args) -> int:
     stdin_token = None
     if not sys.stdin.isatty():  # Piped in, e.g. from a password manager.
         stdin_token = sys.stdin.readline()
-    return run_setup(args.server, args.file, check=not args.no_check, stdin_token=stdin_token)
+    agent = bool(getattr(args, "agent", False))
+    file = args.file or (AGENT_FILE if agent else DEFAULT_FILE)
+    return run_setup(args.server, file, check=not args.no_check, stdin_token=stdin_token,
+                     agent=agent)

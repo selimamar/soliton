@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../agent_providers.dart';
 import '../board_providers.dart';
 import '../providers.dart';
 import 'server_connection.dart';
@@ -311,8 +312,18 @@ class LiveUpdates extends Notifier<LiveStatus> {
       case 'run':
         _onRunChange(link, message);
       case 'board':
-        // Another device changed a card.
+        // Another device (or an agent) changed a card.
         ref.invalidate(boardProvider);
+      case 'agent':
+        // Agent tokens made or deleted, what agents did, suggested runs.
+        switch (message['event']) {
+          case 'tokens':
+            ref.invalidate(agentTokensProvider);
+          case 'activity':
+            ref.invalidate(agentActivityProvider);
+          case 'suggestions':
+            ref.invalidate(suggestionsProvider);
+        }
     }
   }
 
@@ -362,7 +373,11 @@ class LiveUpdates extends Notifier<LiveStatus> {
       ..invalidate(runOutputProvider)
       ..invalidate(datasetsProvider)
       ..invalidate(datasetProvider)
-      ..invalidate(boardProvider);
+      ..invalidate(boardProvider)
+      ..invalidate(runChecksProvider)
+      ..invalidate(agentTokensProvider)
+      ..invalidate(agentActivityProvider)
+      ..invalidate(suggestionsProvider);
   }
 
   void _scheduleRefresh({required bool list}) {
@@ -384,6 +399,7 @@ class LiveUpdates extends Notifier<LiveStatus> {
       ref.invalidate(evalsProvider(runId));
       ref.invalidate(curvesProvider(runId));
       ref.invalidate(runOutputProvider(runId));
+      ref.invalidate(runChecksProvider(runId));
     }
     _changedRuns.clear();
     _refreshList = false;

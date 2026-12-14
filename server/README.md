@@ -232,6 +232,34 @@ own devices. The server keeps only its SHA-256 hash (in the database, so
 it survives restarts); "New job token" replaces it, and turning the setting
 off makes jobs need the main token again.
 
+## Tokens for coding agents (optional)
+
+**Settings → Agents → New agent token** in the app (or `POST
+/api/agent-tokens` with the main token) makes a token for one coding agent,
+shown once, starting with `sa_`: with a name, the agent's provider
+(`anthropic`, `openai`, `google`, ...; "Claude Code" and "codex" are
+understood), the project it works in, and its access:
+
+- **read**: everything the app reads (runs, metrics, output, fields,
+  datasets, the board, suggestions, agent activity), plus the reads made for
+  agents: `/bundle`, `/checks`, `/similar`.
+- **agent**: also writes notes on runs (kept apart from the person's own),
+  adds board cards and changes them with `PATCH` (notes are appended,
+  signed; nothing is replaced or removed), and suggests runs.
+
+No agent token can delete anything, stop runs, edit tags, log runs (that is
+the job token's or main token's work), follow live updates or touch tokens:
+those answer 403 with what it can do instead. Deleting it (`DELETE
+/api/agent-tokens/{id}`, or in the app) stops it at once; cards assigned to
+it stay, marked as a removed agent. The server keeps its SHA-256 hash and
+when it was last used. Everything agents do (runs started by an agent, as
+the logger says; notes; card changes; suggestions) goes in the activity list
+(`/api/agent-activity`, the latest 1,000).
+
+An agent using the main token may say who it is with `X-Soliton-Agent`
+(provider), `X-Soliton-Agent-Name` and `X-Soliton-Agent-Project` headers
+(`soliton mcp` does): taken as given, for the activity list only.
+
 ## Rotating the main token
 
 If the main token may have leaked, **Settings → Advanced security → New main
@@ -285,8 +313,9 @@ Field names and shapes are exactly what the app's models read (`fromJson` in
 | `GET /api/datasets/{id}` | One dataset, with its previews, `madeBy` and `usedBy` |
 | `PUT /api/datasets/{id}` | Registers or updates a dataset (the logger does this). Job token too |
 | `DELETE /api/datasets/{id}` | Forgets a dataset (the files are not touched) |
-| `GET /api/board` | The app's to-do cards kept on this server, by project, column and position (below) |
-| `PUT /api/board/{id}` | Adds a card or replaces it whole (the app makes its id) |
+| `GET /api/board?assignedTo=me` | The app's to-do cards kept on this server, by project, column and position (below), each with its `assignee` (`{id, name, provider, project}` of an agent token, `removed: true` once deleted, or null). `assignedTo`: a token id, or `me` (an agent token's own). Agent tokens too |
+| `PUT /api/board/{id}` | Adds a card or replaces it whole (the app makes its id; `assignee`: an agent token's id). An agent token (agent access) may only add cards: 409 for one that exists |
+| `PATCH /api/board/{id}` | An agent's change to a card: `column`, `title`, `note` (appended to the notes, signed and dated), `check` (`{item text: done}`), `addChecklist`, `addLinks`. Main token or agent access |
 | `DELETE /api/board/{id}` | Removes a card (already gone counts as done) |
 | `GET /api/metrics/latest?names=val/rel_l2,perf/inference_s` | For sweeps: `{run id: {metric: {latest, min}}}`, up to 20 names |
 | `GET /api/runs/{id}/metrics/points?name=train/loss&after=-1&limit=10000` | Every value of one metric, not downsampled, a page at a time (up to 50,000): `{name, steps, values, next}`; pass `next` as `after` for the next page (`null` on the last). For `soliton.runs()` |
@@ -296,6 +325,16 @@ Field names and shapes are exactly what the app's models read (`fromJson` in
 | `POST /api/storage/thin?olderThanDays=30` | Thins every run that ended longer ago: `{thinned, freed}` |
 | `POST /api/storage/compact` | Gives freed space back to the disk (SQLite): the database's size `before` and `after` |
 | `GET /api/storage/backup` | A consistent copy of the whole SQLite database, as a file (`application/vnd.sqlite3`, see Backups); main token only. 409 with the reason for PostgreSQL, a full disk, or while another backup is being made |
+| `GET /api/agent-tokens`, `POST /api/agent-tokens`, `DELETE /api/agent-tokens/{id}` | Agent tokens (above): list them (`id`, `name`, `provider`, `project`, `access`, `createdAt`, `lastUsedAt`), make one (`{name, provider, project, access}`; the answer has `token`, shown once), delete one. Main token only |
+| `GET /api/agents/me` | Who the token is: `access` (`main`, `read` or `agent`), `tokenId`, `name`, `provider`, `project` |
+| `GET /api/agent-activity?limit=100&tokenId=&project=` | What agents did, newest first: `at`, `agent`, `provider`, `project`, `action` (`run-started`, `run-note`, `card-created`, `card-updated`, `suggested`), `targetKind`, `targetId`, `summary` |
+| `POST /api/runs/{id}/agent-notes` | An agent's note on a run, `{text}` (up to 4,000 characters; the latest 50 per run are kept). The run's JSON lists them in `agentNotes`. Main token or agent access |
+| `GET /api/runs/{id}/bundle` | Everything about how a run is doing or how it ended, in one answer: `run` (its JSON without the architecture), `parameters`, `system`, `repro`, `output` (the last 80 lines), `metrics` (each one's summary and its last 10 `[step, value]`), `checks` |
+| `GET /api/runs/{id}/checks` | What its monitoring is missing, worst first: `id`, `level` (`warning` or `info`), `title`, `detail`, `fix` (no total steps, Stop ignored, a job that never got SIGTERM, no validation metric, logging at every step, the model not described, uncommitted changes, ...) |
+| `GET /api/runs/{id}/similar?limit=5&sameProject=true`, `POST /api/similar` | The runs with the closest settings (fewest that differ, newest first on ties) to this run's, or to `{config, project, limit}`: `id`, `name`, `status`, `differences`, `changes` (`"width 32 → 64"`), and its best `metric` (`val/rel_l2`, else `val/loss`, else `train/loss`) |
+| `GET /api/suggestions?project=&status=open` | Runs agents suggested: `parent`, `changes` (setting → new value, `""` removes it), `reason`, `status` (`open`, `accepted`, `dismissed`), `cardId`, `agent` |
+| `POST /api/suggestions` | An agent suggests a run, `{parent, changes, reason, project}`. Main token or agent access |
+| `PATCH /api/suggestions/{id}` | The person's answer, `{status: "accepted" or "dismissed", assignee}`: accepting adds a card in To do on its project's lane, assigned to `assignee` (default: the agent that suggested it), linked to the parent run: `{suggestion, card}`. Main token only |
 | `WS /api/live` | Live updates (below) |
 
 **Events** (`POST .../events` with `{"events": [...]}`, up to 5000 per batch):
@@ -439,13 +478,20 @@ waiting 10 minutes or more; the message says how long) or `deleted`;
 Alerts are only raised for what just happened, not for a run uploaded later
 (`soliton sync`).
 
+Agent views get `{"type": "agent", "event": "tokens" | "activity" |
+"suggestions"}` when those change (a note an agent writes on a run also
+comes as that run's `updated`).
+
 Besides what the logger sent, a run's JSON has `jobs` (each process that ran
 it: `jobId`, `submittedAt`, `startedAt`, `endedAt`, `status`, `message`,
 `startStep`, `endStep`), `resumedAtStep` (where its latest process took over),
 `stopRequestedAt` (the app's Stop button, until it ends), `health` (the
 latest 10 training problems, newest first: `kind`, `step`, `message`, `at`)
-and `thinnedAt` / `thinnedTo` (when it was thinned out, and to how many points
-per curve; null if it keeps everything).
+`thinnedAt` / `thinnedTo` (when it was thinned out, and to how many points
+per curve; null if it keeps everything) and `agentNotes` (notes agents wrote
+on it, oldest first: `seq`, `at`, `agent`, `provider`, `project`, `text`).
+`system.agent` (`provider`, `name`, `project`), when the logger sends it, is
+the coding agent that started the run.
 The server sends `{"type": "ping"}` when idle (every 25 s), to keep proxies
 from closing the connection. The app takes 60 s without any message as a
 dead connection (one that never closed: the computer slept, the network

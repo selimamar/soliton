@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme.dart';
 import '../../../models/run.dart';
 import '../../../shared/formatters.dart';
+import '../../../shared/widgets/agent_badge.dart';
 import '../../../shared/widgets/section_card.dart';
 import '../../../shared/widgets/sparkline.dart';
 import '../../../shared/widgets/style_decor.dart';
@@ -136,9 +137,16 @@ class LabRunCard extends StatelessWidget {
                 ),
             ],
           ),
-          if (run.tags.isNotEmpty) ...[
+          if (run.tags.isNotEmpty || run.agent != null) ...[
             const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 4, children: [for (final tag in run.tags) TagLabel(tag)]),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (run.agent case final agent?) AgentBadge(agent, tooltip: startedBy(agent)),
+                for (final tag in run.tags) TagLabel(tag),
+              ],
+            ),
           ],
           const SizedBox(height: 6),
           Sparkline(
@@ -248,7 +256,8 @@ class JournalRunRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        run.host,
+                        // A table row: the agent in words, no badge.
+                        [run.host, ?run.agent?.label].where((s) => s.isNotEmpty).join(' · '),
                         style: small?.copyWith(
                           fontStyle: FontStyle.italic,
                           color: scheme.onSurfaceVariant,

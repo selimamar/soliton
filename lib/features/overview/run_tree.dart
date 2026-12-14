@@ -3,11 +3,14 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
+import '../../data/agent_providers.dart';
 import '../../models/metric_series.dart';
 import '../../models/run.dart';
 import '../../models/run_insights.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/agent_badge.dart';
 import 'overview_data.dart';
+import 'suggestion_sheet.dart';
 
 /// How a run did against the run it grew from.
 enum TreeOutcome {
@@ -51,20 +54,46 @@ class TreeNode {
   final int? parentRow;
 }
 
+/// A run an agent suggests, in a [RunTree]: under the run it starts from
+/// (one column right), or a new start when that run isn't in the tree.
+class TreeSuggestion {
+  const TreeSuggestion({
+    required this.placed,
+    required this.parent,
+    required this.changes,
+    required this.column,
+    required this.parentRow,
+  });
+
+  final PlacedSuggestion placed;
+
+  /// The run it starts from, if it is in the tree.
+  final Run? parent;
+
+  /// What it would change: "Width 64 → 128" against [parent]'s settings.
+  final List<String> changes;
+  final int column;
+
+  /// The row of [parent] in [RunTree.rows]; null for a new start.
+  final int? parentRow;
+}
+
 /// A project's runs as a family tree: each run hangs under the earlier run
 /// whose settings (hyperparameters) are closest, ties going to the latest;
 /// with more than half its settings different from every earlier run, it
 /// starts a tree of its own. Runs logged no parent, so this is a guess from
 /// the settings, which is usually how one run grows from another.
 class RunTree {
-  const RunTree._(this.rows, this.metric, this.best);
+  const RunTree._(this.rows, this.metric, this.best, this.suggestions);
 
   /// [runs] of one project. [metric] judges better and worse (lower is
-  /// better); [metrics]: each run's latest and lowest values.
+  /// better); [metrics]: each run's latest and lowest values;
+  /// [suggestions]: runs agents suggest for it (see [TreeSuggestion]).
   factory RunTree.of(
     List<Run> runs, {
     String? metric,
     Map<String, Map<String, LatestMetric>> metrics = const {},
+    List<PlacedSuggestion> suggestions = const [],
   }) {
     final byStart = [
       for (final r in runs)
@@ -139,7 +168,19 @@ class RunTree {
     for (final node in rows) {
       if (node.value case final v? when best == null || v < best.value!) best = node;
     }
-    return RunTree._(List.unmodifiable(rows), metric, best?.run);
+
+    final suggested = [
+      for (final placed in suggestions)
+        if (byStart.where((r) => r.id == placed.parentId).firstOrNull case final parent)
+          TreeSuggestion(
+            placed: placed,
+            parent: parent,
+            changes: placed.suggestion.changeLabels(parent?.hyperparameters ?? const {}),
+            column: parent == null ? 0 : rows[rowOf[parent]!].column + 1,
+            parentRow: parent == null ? null : rowOf[parent],
+          ),
+    ];
+    return RunTree._(List.unmodifiable(rows), metric, best?.run, List.unmodifiable(suggested));
   }
 
   /// In drawing order: depth first, oldest family first.
@@ -151,6 +192,9 @@ class RunTree {
 
   /// The run with the lowest [metric].
   final Run? best;
+
+  /// Runs agents suggest, each under the run it starts from.
+  final List<TreeSuggestion> suggestions;
 }
 
 /// How many settings differ between [a] and [b]; one only one of them has
@@ -171,19 +215,37 @@ List<String> settingsChanges(Map<String, String> before, Map<String, String> aft
 ];
 
 /// "How you got here": the family tree ([RunTree]) of one project's runs at
-/// a time, picked with chips (projects with at least two runs, most compute
-/// first). The first rows show; the rest behind "Show all".
+/// a time, picked with chips (projects with at least two runs, or a run
+/// agents suggest to follow, most compute first). The first rows show; the
+/// rest behind "Show all". Runs agents suggest show dashed under the run
+/// they start from; tapped, one can be sent to an agent or dismissed.
 class RunTreeBoard extends StatefulWidget {
   const RunTreeBoard({
     super.key,
     required this.projects,
     required this.metrics,
     required this.onOpen,
+    this.suggestions = const [],
   });
 
   final List<ProjectOverview> projects;
   final Map<String, Map<String, LatestMetric>> metrics;
   final void Function(Run run) onOpen;
+
+  /// Open suggested runs, of every project.
+  final List<PlacedSuggestion> suggestions;
+
+  /// Those of [project]: from one of its runs, or new starts in it.
+  static List<PlacedSuggestion> suggestionsFor(
+    ProjectOverview project,
+    List<PlacedSuggestion> suggestions,
+  ) {
+    final ids = {for (final r in project.runs) r.id};
+    return [
+      for (final s in suggestions)
+        if (ids.contains(s.parentId) || s.suggestion.project == project.project) s,
+    ];
+  }
 
   static const shown = 10;
 
@@ -201,7 +263,9 @@ class _RunTreeBoardState extends State<RunTreeBoard> {
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final families = [
       for (final p in widget.projects)
-        if (p.runs.length >= 2) p,
+        if (p.runs.length >= 2 ||
+            (p.runs.isNotEmpty && RunTreeBoard.suggestionsFor(p, widget.suggestions).isNotEmpty))
+          p,
     ];
     if (families.isEmpty) {
       return Text(
@@ -211,7 +275,12 @@ class _RunTreeBoardState extends State<RunTreeBoard> {
       );
     }
     final project = families.firstWhere((p) => p.project == _project, orElse: () => families.first);
-    final tree = RunTree.of(project.runs, metric: project.metric, metrics: widget.metrics);
+    final tree = RunTree.of(
+      project.runs,
+      metric: project.metric,
+      metrics: widget.metrics,
+      suggestions: RunTreeBoard.suggestionsFor(project, widget.suggestions),
+    );
     final rows = _all ? tree.rows : tree.rows.take(RunTreeBoard.shown).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -242,13 +311,19 @@ class _RunTreeBoardState extends State<RunTreeBoard> {
         Text(
           'Each run hangs under the earlier run with the closest settings; under its '
           'name, what changed. '
-          '${tree.metric == null ? 'No ${progressMetrics.join(', ')} logged to judge by.' : 'Judged by the lowest ${tree.metric}.'}',
+          '${tree.metric == null ? 'No ${progressMetrics.join(', ')} logged to judge by.' : 'Judged by the lowest ${tree.metric}.'}'
+          '${tree.suggestions.isEmpty ? '' : ' Dashed: runs agents suggest; tap one to send it to an agent.'}',
           style: muted,
         ),
         const SizedBox(height: 6),
-        const _TreeLegend(),
+        _TreeLegend(suggested: tree.suggestions.isNotEmpty),
         const SizedBox(height: 6),
-        _TreeRows(tree: tree, rows: rows, onOpen: widget.onOpen),
+        _TreeRows(
+          tree: tree,
+          rows: rows,
+          onOpen: widget.onOpen,
+          onSuggestion: (s) => showSuggestionSheet(context, s),
+        ),
         if (rows.length < tree.rows.length)
           Align(
             alignment: Alignment.centerLeft,
@@ -271,6 +346,7 @@ class TreeColors {
       crashed = scheme.error,
       first = scheme.onSurfaceVariant,
       line = scheme.outline.withValues(alpha: 0.6),
+      suggested = scheme.outline,
       surface = scheme.surface,
       best = scheme.onSurface;
 
@@ -279,16 +355,50 @@ class TreeColors {
   final Color crashed;
   final Color first;
   final Color line;
+
+  /// A suggested run's dashed line and ring.
+  final Color suggested;
   final Color surface;
   final Color best;
 }
 
 /// Where a tree's lines and dots go: rows of [rowHeight], a column every
 /// [columnWidth], at most [maxColumns] (deeper forks stay in the last).
+/// Each suggested run comes right under the run it starts from; new starts
+/// at the end; those under a run not shown (behind "Show all") not at all.
 class TreeLayout {
-  const TreeLayout(this.rows);
+  factory TreeLayout(List<TreeNode> rows, {List<TreeSuggestion> suggestions = const []}) {
+    final order = <Object>[];
+    final runAt = <int>[];
+    final suggestionAt = List.filled(suggestions.length, -1);
+    void addSuggestions(bool Function(TreeSuggestion s) here) {
+      for (final (j, s) in suggestions.indexed) {
+        if (here(s)) {
+          suggestionAt[j] = order.length;
+          order.add(s);
+        }
+      }
+    }
+
+    for (final (i, node) in rows.indexed) {
+      runAt.add(order.length);
+      order.add(node);
+      addSuggestions((s) => s.parentRow == i);
+    }
+    addSuggestions((s) => s.parentRow == null);
+    return TreeLayout._(rows, suggestions, List.unmodifiable(order), runAt, suggestionAt);
+  }
+
+  const TreeLayout._(this.rows, this.suggestions, this.order, this._runAt, this._suggestionAt);
 
   final List<TreeNode> rows;
+  final List<TreeSuggestion> suggestions;
+
+  /// What each line shows, top to bottom: a [TreeNode] or a [TreeSuggestion].
+  final List<Object> order;
+
+  final List<int> _runAt;
+  final List<int> _suggestionAt;
 
   static const rowHeight = 50.0;
   static const columnWidth = 14.0;
@@ -296,27 +406,46 @@ class TreeLayout {
 
   int columnOf(TreeNode node) => math.min(node.column, maxColumns - 1);
 
-  int get columns => rows.isEmpty ? 1 : rows.map(columnOf).reduce(math.max) + 1;
+  int _columnAt(Object entry) => switch (entry) {
+    final TreeNode node => columnOf(node),
+    final TreeSuggestion s => math.min(s.column, maxColumns - 1),
+    _ => 0,
+  };
+
+  int get columns => order.isEmpty ? 1 : order.map(_columnAt).reduce(math.max) + 1;
 
   double get gutter => columns * columnWidth + 6;
 
-  Offset dotOf(int row) =>
-      Offset((columnOf(rows[row]) + 0.5) * columnWidth, (row + 0.5) * rowHeight);
+  Offset _at(int column, int line) =>
+      Offset((column + 0.5) * columnWidth, (line + 0.5) * rowHeight);
+
+  /// The dot of [rows]' [row].
+  Offset dotOf(int row) => _at(columnOf(rows[row]), _runAt[row]);
+
+  /// The dot of [suggestions]' [index]; null when it isn't shown.
+  Offset? suggestionDotOf(int index) =>
+      _suggestionAt[index] < 0 ? null : _at(_columnAt(suggestions[index]), _suggestionAt[index]);
 }
 
 class _TreeRows extends StatelessWidget {
-  const _TreeRows({required this.tree, required this.rows, required this.onOpen});
+  const _TreeRows({
+    required this.tree,
+    required this.rows,
+    required this.onOpen,
+    required this.onSuggestion,
+  });
 
   final RunTree tree;
   final List<TreeNode> rows;
   final void Function(Run run) onOpen;
+  final void Function(TreeSuggestion suggestion) onSuggestion;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final muted = theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant);
-    final layout = TreeLayout(rows);
+    final layout = TreeLayout(rows, suggestions: tree.suggestions);
     String format(double v) =>
         tree.metric == MetricKeys.relL2 ? formatRelativeError(v) : formatMetric(v);
     return Stack(
@@ -334,104 +463,114 @@ class _TreeRows extends StatelessWidget {
         ),
         Column(
           children: [
-            for (final node in rows)
-              Builder(
-                builder: (context) {
-                  final isBest = node.run == tree.best;
-                  final parentValue = node.parent == null
-                      ? null
-                      : rows.where((n) => n.run == node.parent).firstOrNull?.value;
-                  final delta = switch ((node.value, parentValue)) {
-                    (final v?, final p?) when p > 0 && node.outcome != TreeOutcome.crashed =>
-                      '${v < p ? '↓' : '↑'} ${((v - p).abs() / p * 100).round()}%',
-                    _ => null,
-                  };
-                  final change = node.parent == null
-                      ? node.run == rows.first.run
-                            ? 'first run'
-                            : 'new setup'
-                      : node.changes.isEmpty
-                      ? 'same settings'
-                      : node.changes.first +
-                            (node.changes.length > 1 ? ' · +${node.changes.length - 1}' : '');
-                  final value = node.outcome == TreeOutcome.crashed
-                      ? 'crashed'
-                      : node.value == null
-                      ? (node.run.status == RunStatus.live ? 'live' : '—')
-                      : format(node.value!);
-                  return MergeSemantics(
-                    child: Semantics(
-                      button: true,
-                      label:
-                          '${node.run.name}${isBest ? ', best' : ''}, $value. '
-                          '${node.parent == null ? change : 'From ${node.parent!.name}: ${node.changes.join(', ')}'}'
-                          '${delta == null ? '' : ', $delta'}',
-                      child: ExcludeSemantics(
-                        child: InkWell(
-                          onTap: () => onOpen(node.run),
-                          child: SizedBox(
-                            height: TreeLayout.rowHeight,
-                            child: Padding(
-                              padding: EdgeInsets.only(left: layout.gutter + 4),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          node.run.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodyMedium?.copyWith(
-                                            fontWeight: isBest ? FontWeight.w700 : FontWeight.w500,
+            for (final entry in layout.order)
+              if (entry is TreeSuggestion)
+                _SuggestionRow(
+                  suggestion: entry,
+                  gutter: layout.gutter,
+                  onTap: () => onSuggestion(entry),
+                )
+              else if (entry is TreeNode)
+                Builder(
+                  builder: (context) {
+                    final node = entry;
+                    final isBest = node.run == tree.best;
+                    final parentValue = node.parent == null
+                        ? null
+                        : rows.where((n) => n.run == node.parent).firstOrNull?.value;
+                    final delta = switch ((node.value, parentValue)) {
+                      (final v?, final p?) when p > 0 && node.outcome != TreeOutcome.crashed =>
+                        '${v < p ? '↓' : '↑'} ${((v - p).abs() / p * 100).round()}%',
+                      _ => null,
+                    };
+                    final change = node.parent == null
+                        ? node.run == rows.first.run
+                              ? 'first run'
+                              : 'new setup'
+                        : node.changes.isEmpty
+                        ? 'same settings'
+                        : node.changes.first +
+                              (node.changes.length > 1 ? ' · +${node.changes.length - 1}' : '');
+                    final value = node.outcome == TreeOutcome.crashed
+                        ? 'crashed'
+                        : node.value == null
+                        ? (node.run.status == RunStatus.live ? 'live' : '—')
+                        : format(node.value!);
+                    return MergeSemantics(
+                      child: Semantics(
+                        button: true,
+                        label:
+                            '${node.run.name}${isBest ? ', best' : ''}, $value. '
+                            '${node.parent == null ? change : 'From ${node.parent!.name}: ${node.changes.join(', ')}'}'
+                            '${delta == null ? '' : ', $delta'}',
+                        child: ExcludeSemantics(
+                          child: InkWell(
+                            onTap: () => onOpen(node.run),
+                            child: SizedBox(
+                              height: TreeLayout.rowHeight,
+                              child: Padding(
+                                padding: EdgeInsets.only(left: layout.gutter + 4),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            node.run.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium?.copyWith(
+                                              fontWeight: isBest
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        isBest ? 'best · $value' : value,
-                                        style: theme.textTheme.bodySmall?.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                          fontFeatures: AppText.tabular,
-                                          color: node.outcome == TreeOutcome.crashed
-                                              ? scheme.error
-                                              : null,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          change,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: muted,
-                                        ),
-                                      ),
-                                      if (delta != null) ...[
                                         const SizedBox(width: 8),
                                         Text(
-                                          delta,
-                                          style: muted?.copyWith(fontFeatures: AppText.tabular),
+                                          isBest ? 'best · $value' : value,
+                                          style: theme.textTheme.bodySmall?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                            fontFeatures: AppText.tabular,
+                                            color: node.outcome == TreeOutcome.crashed
+                                                ? scheme.error
+                                                : null,
+                                          ),
                                         ),
                                       ],
-                                    ],
-                                  ),
-                                ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            change,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: muted,
+                                          ),
+                                        ),
+                                        if (delta != null) ...[
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            delta,
+                                            style: muted?.copyWith(fontFeatures: AppText.tabular),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  );
-                },
-              ),
+                    );
+                  },
+                ),
           ],
         ),
       ],
@@ -475,6 +614,24 @@ class _TreePainter extends CustomPainter {
       canvas.drawPath(path, line);
     }
 
+    // Suggested runs: dashed, from the run they start from.
+    final faint = Paint()
+      ..color = colors.suggested
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    final suggested = <Offset>[];
+    for (final (j, s) in layout.suggestions.indexed) {
+      final b = layout.suggestionDotOf(j);
+      if (b == null) continue;
+      suggested.add(b);
+      final from = s.parentRow;
+      if (from == null || from >= rows.length) continue;
+      final a = layout.dotOf(from);
+      _dash(canvas, a, Offset(a.dx, b.dy), faint);
+      _dash(canvas, Offset(a.dx, b.dy), b, faint);
+    }
+
     for (final (i, node) in rows.indexed) {
       final c = layout.dotOf(i);
       final isBest = node.run == best;
@@ -513,15 +670,47 @@ class _TreePainter extends CustomPainter {
         canvas.drawCircle(c, 1.8, Paint()..color = hollow ? color : colors.surface);
       }
     }
+
+    // A suggested run's dot: a dashed ring, nothing has run yet.
+    for (final c in suggested) {
+      canvas.drawCircle(c, dot + 2, Paint()..color = colors.surface);
+      const dashes = 8;
+      for (var k = 0; k < dashes; k++) {
+        canvas.drawArc(
+          Rect.fromCircle(center: c, radius: dot - 0.25),
+          k * 2 * math.pi / dashes,
+          math.pi / dashes,
+          false,
+          faint,
+        );
+      }
+    }
+  }
+
+  /// A dashed straight line from [a] to [b].
+  static void _dash(Canvas canvas, Offset a, Offset b, Paint paint) {
+    const on = 3.0, off = 3.0;
+    final length = (b - a).distance;
+    if (length == 0) return;
+    final step = (b - a) / length;
+    for (var t = 0.0; t < length; t += on + off) {
+      canvas.drawLine(a + step * t, a + step * math.min(t + on, length), paint);
+    }
   }
 
   @override
   bool shouldRepaint(_TreePainter old) =>
-      old.layout.rows != layout.rows || old.best != best || old.colors.line != colors.line;
+      old.layout.rows != layout.rows ||
+      old.layout.suggestions != layout.suggestions ||
+      old.best != best ||
+      old.colors.line != colors.line;
 }
 
 class _TreeLegend extends StatelessWidget {
-  const _TreeLegend();
+  const _TreeLegend({this.suggested = false});
+
+  /// Whether the tree shows suggested runs.
+  final bool suggested;
 
   @override
   Widget build(BuildContext context) {
@@ -565,7 +754,94 @@ class _TreeLegend extends StatelessWidget {
             ),
             'Best',
           ),
+          if (suggested)
+            item(
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: colors.suggested, width: 1),
+                ),
+              ),
+              'Suggested',
+            ),
         ],
+      ),
+    );
+  }
+}
+
+/// A run an agent suggests, as a row of the tree: faded, with what it
+/// would change and the agent's badge.
+class _SuggestionRow extends StatelessWidget {
+  const _SuggestionRow({required this.suggestion, required this.gutter, required this.onTap});
+
+  final TreeSuggestion suggestion;
+  final double gutter;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final muted = theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant);
+    final changes = suggestion.changes;
+    final what = changes.isEmpty
+        ? 'same settings'
+        : changes.first + (changes.length > 1 ? ' · +${changes.length - 1}' : '');
+    final from = switch (suggestion.parent) {
+      final parent? => 'from ${parent.name}',
+      null => 'new start',
+    };
+    final agent = suggestion.placed.suggestion.agent;
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        label: 'Suggested by ${agent.label}, $from: ${changes.join(', ')}',
+        child: ExcludeSemantics(
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              height: TreeLayout.rowHeight,
+              child: Padding(
+                padding: EdgeInsets.only(left: gutter + 4),
+                child: Opacity(
+                  opacity: 0.75,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              what,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(child: AgentBadge(agent, tooltip: '')),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'suggested, $from',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: muted,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

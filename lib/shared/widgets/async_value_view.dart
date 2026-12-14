@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/agent_repository.dart';
 import '../../data/board_repository.dart';
 import '../../data/run_repository.dart';
 import '../../data/services/api_client.dart';
@@ -115,6 +116,11 @@ class _ErrorView extends StatelessWidget {
   BoardNotSupportedException() => (
     title: 'Server too old for the board',
     message: 'Update soliton-server to keep a board on it.',
+    canRetry: false,
+  ),
+  AgentsNotSupportedException() => (
+    title: 'Server too old for agents',
+    message: 'Update soliton-server to give coding agents their own tokens.',
     canRetry: false,
   ),
   ServerRefusedException(:final reason) => (

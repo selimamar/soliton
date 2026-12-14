@@ -209,7 +209,8 @@ What it does:
 - **Board**: to-do cards in a lane per project, across Ideas, To do,
   Running and Done, each with notes, a checklist, a due date and links to
   runs, simulations and datasets that show how they are doing; a card's tag
-  gathers every run with that tag. One board for every server: each card
+  gathers every run with that tag. A card can be assigned to a coding agent,
+  which works through it (see Agents). One board for every server: each card
   is saved on one of them (`/api/board`), so every device sees it.
 - **Overview**: all your work over the last 30 or 90 days, or since the
   first run: how many runs and simulations, compute hours (an hour per
@@ -228,6 +229,23 @@ What it does:
   settings, what changed on the way, and whether it beat its parent
   (`val/rel_l2`, else `val/loss`, else `train/loss`). Tap a project or a
   run to open it.
+- **Agents**: coding agents (Claude Code, Codex, ...) add monitoring by
+  themselves through the [skills](skills/README.md), and each run one
+  starts carries a badge with the agent's provider and project ("Claude ·
+  fno-experiments"). **Settings → Agents** makes a token per agent (Read
+  only, or Agent: notes on runs, board cards, suggested runs; none can
+  delete) and lists what agents did. With that token, `soliton mcp` gives
+  an agent the server as tools: list and compare runs, debug a crash from
+  one bundle (traceback, last values, settings, commit), find runs with
+  nearly the same settings before launching one, work through the board
+  cards assigned to it, write notes on runs and suggest runs to try (shown
+  faded in How you got here, until you send one to an agent or dismiss
+  it). A run's **Monitoring** card, and `soliton doctor` on a script or job
+  script before it runs, say what its monitoring is missing, with the fix.
+  Soliton calls no AI model itself: the agent you already use does the
+  thinking. Agent tokens sit beside the main and job tokens: runs an agent
+  starts still send with the job token.
+  See [docs/for-agents.md](docs/for-agents.md).
 - **Search** at the top of Runs, Compute and Data: every word typed must
   appear somewhere in the name, project, host, tags, notes, model, dataset
   or PDE (for datasets: name, source, host, format, path, description).
@@ -316,6 +334,8 @@ lib/
     empty_run_repository.dart   ... with nothing (not connected, demo data off)
     providers.dart              Riverpod providers: the server login, which
                                 repository to use, and the data itself
+    agent_repository.dart       a server's agent tokens, activity and suggested runs
+    agent_providers.dart        ... and their providers
     services/
       api_client.dart           HTTP to the server, with typed errors
       server_connection.dart    server address + token
@@ -329,15 +349,15 @@ lib/
     compare/                    runs side by side
     compute/                    simulations: list, Overview, Diagnostics
     data/                       datasets: list and a dataset's page
-    overview/                   all your work over a period: totals, calendar and recaps, lab clock, compute, family tree
-    settings/                   settings screen, server login screen
+    overview/                   all your work over a period: totals, calendar and recaps, lab clock, compute, family tree (with suggested runs)
+    settings/                   settings screen, server login screen, Agents (tokens and activity)
     not_found/                  shown for unknown URLs
   shared/
     formatters.dart             23.5M, 3h 12m, 0.412, axis tick labels, ...
     axis_scale.dart             round axis ticks, linear and logarithmic
     chart_settings.dart         log scale, steps/epochs
     clock.dart                  clockProvider: keeps elapsed times moving
-    widgets/                    cards, charts, chart options, sparkline, histogram
+    widgets/                    cards, charts, chart options, sparkline, histogram, agent badge
 test/                           unit, widget, accessibility and server tests
 logger/                         the Python logger (package `soliton`)
 server/                         the server (package `soliton-server`)

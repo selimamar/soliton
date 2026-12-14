@@ -17,6 +17,7 @@ import '../../../shared/widgets/spaced_list_view.dart';
 import '../../../shared/widgets/sparkline.dart';
 import '../../../shared/widgets/stat_tile.dart';
 import '../../../shared/widgets/style_decor.dart';
+import '../widgets/agent_cards.dart';
 import '../widgets/architecture_tree.dart';
 import '../widgets/health_card.dart';
 import '../widgets/network_diagram.dart';
@@ -41,13 +42,16 @@ class OverviewTab extends StatelessWidget {
     if (run.status == RunStatus.queued) {
       return SpacedListView(
         children: [
+          if (run.agent case final agent?) AgentStartedLine(agent: agent),
           QueueCard(run: run),
           RunNotesCard(run: run),
+          if (AgentNotesCard.showsFor(run)) AgentNotesCard(run: run),
         ],
       );
     }
     return SpacedListView(
       children: [
+        if (run.agent case final agent?) AgentStartedLine(agent: agent),
         if (run.statusMessage case final message?)
           StatusBanner(message: message, isError: run.status == RunStatus.crashed),
         if (run.stopRequestedAt != null && run.status == RunStatus.live)
@@ -67,6 +71,8 @@ class OverviewTab extends StatelessWidget {
         _SpeedStrip(runId: run.id),
         if (HourlyPrice.of(run.system) case final price?) CostStrip(run: run, price: price),
         RunNotesCard(run: run),
+        if (AgentNotesCard.showsFor(run)) AgentNotesCard(run: run),
+        MonitoringCard(runId: run.id),
         if (run.status != RunStatus.crashed) OutputCard(run: run),
         if (run.datasets.isNotEmpty) _DatasetsCard(datasets: run.datasets),
         SectionCard(

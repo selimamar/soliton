@@ -1,3 +1,4 @@
+import '../models/agent.dart';
 import '../models/dataset.dart';
 import '../models/field_snapshot.dart';
 import '../models/logged_image.dart';
@@ -79,6 +80,11 @@ abstract interface class RunRepository {
   /// Forgets a dataset: its description goes, its files aren't touched.
   /// Already gone counts as done.
   Future<void> deleteDataset(String datasetId);
+
+  /// What the run's monitoring is missing or got wrong (no total number of
+  /// steps, Stop ignored, ...), warnings first. Empty from a server too old
+  /// to check.
+  Future<List<RunCheck>> fetchChecks(String runId);
 }
 
 /// The run has no snapshot of that field at that step. Retrying won't help.

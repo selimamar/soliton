@@ -27,12 +27,27 @@ from starlette.websockets import WebSocketDisconnect
 
 from . import __version__
 from .backup import BackupError, back_up_engine, backup_name, remove_stale, sqlite_file
+from .agents import Agent, AgentStore, normalize_provider
 from .config import Settings, check_token, replace_private
 from .db import make_engine, make_sessionmaker
 from .live import Broadcaster
 from .notify import NtfyNotifier
-from .schemas import RUN_ID_PATTERN, BoardCardIn, DatasetIn, EventsIn, RunIn, RunNotesIn
+from .schemas import (
+    RUN_ID_PATTERN,
+    AgentNoteIn,
+    AgentTokenIn,
+    BoardCardIn,
+    BoardCardPatch,
+    DatasetIn,
+    EventsIn,
+    RunIn,
+    RunNotesIn,
+    SimilarIn,
+    SuggestionIn,
+    SuggestionUpdate,
+)
 from .store import (
+    CardNotFound,
     Change,
     DatasetNotFound,
     FieldNotFound,
@@ -43,6 +58,7 @@ from .store import (
     RunNotEnded,
     RunNotLive,
     Store,
+    SuggestionNotFound,
     utcnow,
 )
 
@@ -65,6 +81,18 @@ JOB_TOKEN_REFUSED = (
     "This is the job token: it can only add and update runs and data. "
     "Use the server's main token here."
 )
+AGENT_TOKEN_REFUSED = (
+    "This is an agent token: it can read runs, data and the board, and (with "
+    "agent access) write notes, update board cards and suggest runs, but not "
+    "this. Ask the person to do it in the app."
+)
+READ_ONLY_REFUSED = (
+    "This agent token can only read. Ask the person for one with agent access "
+    "(the app's Settings → Agents) to write notes, update cards or suggest runs."
+)
+AgentId = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,32}$")]
+# Who an agent using the main token says it is (for the activity list).
+AgentHeader = Annotated[Optional[str], Header(max_length=200)]
 
 _AUTH_TIMEOUT = 5  # Seconds a WebSocket client has to send its token.
 
@@ -174,7 +202,9 @@ def create_app(
     settings = settings or Settings.from_env()
     check_token(settings.token)
     engine = make_engine(settings.database_url)
-    store = Store(make_sessionmaker(engine), clock)
+    sessions = make_sessionmaker(engine)
+    store = Store(sessions, clock)
+    agents = AgentStore(sessions, clock)
     broadcaster = Broadcaster()
     if notifier is None and settings.ntfy_url:
         notifier = NtfyNotifier(settings.ntfy_url, settings.ntfy_token, settings.notify_on,
@@ -220,6 +250,7 @@ def create_app(
 
     app = FastAPI(title="Soliton server", version=__version__, lifespan=lifespan)
     app.state.store = store
+    app.state.agents = agents
     app.state.settings = settings
     app.add_middleware(
         CORSMiddleware,
@@ -287,32 +318,67 @@ def create_app(
             failures.record(address)
         return unauthorized()
 
-    def require_token(request: Request,
-                      authorization: Annotated[Optional[str], Header()] = None) -> None:
-        """The server's main token (the app's)."""
+    def identify(request: Request, authorization: Optional[str]) -> Agent:
+        """Who the token is: the main token ("main"; an agent using it may
+        say who it is in X-Soliton-Agent headers), the job token ("job") or
+        an agent token ("read" or "agent"). 401 for any other."""
         address = _client_address(request)
         throttle(address)
         token = bearer(authorization)
         if token_ok(token):
-            return
+            headers = request.headers
+            return Agent(
+                access="main",
+                name=(headers.get("x-soliton-agent-name") or "")[:100],
+                provider=normalize_provider(headers.get("x-soliton-agent")),
+                project=(headers.get("x-soliton-agent-project") or "")[:200],
+            )
         if token and is_job_token(token):
-            raise HTTPException(status_code=403, detail=JOB_TOKEN_REFUSED)
+            return Agent(access="job")
+        agent = agents.agent_for(token) if token else None
+        if agent is not None:
+            return agent
         raise refuse(address, token)
+
+    def require_token(request: Request,
+                      authorization: Annotated[Optional[str], Header()] = None) -> Agent:
+        """The server's main token (the app's)."""
+        who = identify(request, authorization)
+        if who.access == "job":
+            raise HTTPException(status_code=403, detail=JOB_TOKEN_REFUSED)
+        if who.access != "main":
+            raise HTTPException(status_code=403, detail=AGENT_TOKEN_REFUSED)
+        return who
 
     def require_writer(request: Request,
                        authorization: Annotated[Optional[str], Header()] = None) -> str:
         """The main token or the job token: "main" or "job"."""
-        address = _client_address(request)
-        throttle(address)
-        token = bearer(authorization)
-        if token_ok(token):
-            return "main"
-        if token and is_job_token(token):
-            return "job"
-        raise refuse(address, token)
+        who = identify(request, authorization)
+        if who.access in ("read", "agent"):
+            raise HTTPException(status_code=403, detail=AGENT_TOKEN_REFUSED)
+        return who.access
+
+    def require_reader(request: Request,
+                       authorization: Annotated[Optional[str], Header()] = None) -> Agent:
+        """The main token or an agent token: what reads runs, data and the
+        board."""
+        who = identify(request, authorization)
+        if who.access == "job":
+            raise HTTPException(status_code=403, detail=JOB_TOKEN_REFUSED)
+        return who
+
+    def require_agent(request: Request,
+                      authorization: Annotated[Optional[str], Header()] = None) -> Agent:
+        """The main token or an agent token with agent access: what writes
+        agent notes, updates board cards and suggests runs."""
+        who = require_reader(request, authorization)
+        if who.access == "read":
+            raise HTTPException(status_code=403, detail=READ_ONLY_REFUSED)
+        return who
 
     auth = [Depends(require_token)]
     writers = [Depends(require_writer)]
+    readers = [Depends(require_reader)]
 
     @app.exception_handler(RunNotFound)
     async def run_not_found(_, error: RunNotFound):
@@ -340,11 +406,115 @@ def create_app(
         """Public: for uptime checks."""
         return {"status": "ok", "version": __version__}
 
+    @app.exception_handler(CardNotFound)
+    async def card_not_found(_, error: CardNotFound):
+        return JSONResponse(status_code=404, content={"detail": f"No card '{error.args[0]}'"})
+
+    @app.exception_handler(SuggestionNotFound)
+    async def suggestion_not_found(_, error: SuggestionNotFound):
+        return JSONResponse(status_code=404,
+                            content={"detail": f"No suggestion '{error.args[0]}'"})
+
     @app.get("/api/session", dependencies=auth)
     def session():
         """Checks a token (the app's "Connect" button), and says whether a
         job token is set."""
         return {"ok": True, "version": __version__, "jobToken": job_token["hash"] is not None}
+
+    # Agents (see agents.py) ------------------------------------------------
+
+    def agents_changed(event: str) -> None:
+        """The app's agent views (activity, tokens, suggestions) reload."""
+        broadcaster.publish({"type": "agent", "event": event})
+
+    @app.get("/api/agent-tokens", dependencies=auth)
+    def list_agent_tokens():
+        return agents.list_tokens()
+
+    @app.post("/api/agent-tokens", dependencies=auth)
+    def create_agent_token(body: AgentTokenIn):
+        """A new agent token, shown this once."""
+        token = agents.create_token(body)
+        agents_changed("tokens")
+        return token
+
+    @app.delete("/api/agent-tokens/{token_id}", dependencies=auth)
+    def delete_agent_token(token_id: AgentId):
+        if not agents.delete_token(token_id):
+            raise HTTPException(status_code=404, detail=f"No agent token '{token_id}'")
+        agents_changed("tokens")
+        return Response(status_code=204)
+
+    @app.get("/api/agents/me")
+    def whoami(who: Agent = Depends(require_reader)):
+        """Who this token is and what it may do (`soliton mcp` asks first)."""
+        return {**who.to_json(), "version": __version__}
+
+    @app.get("/api/agent-activity", dependencies=readers)
+    def agent_activity(limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+                       tokenId: Annotated[Optional[str], Query(max_length=32)] = None,
+                       project: Annotated[Optional[str], Query(max_length=200)] = None):
+        """What agents did, newest first."""
+        return agents.activity(limit, tokenId, project)
+
+    @app.post("/api/runs/{run_id}/agent-notes")
+    def add_agent_note(run_id: RunId, body: AgentNoteIn, who: Agent = Depends(require_agent)):
+        """A note from an agent on a run (the person's own note stays)."""
+        note = agents.add_note(run_id, body, who)
+        run = store.get_run(run_id)
+        broadcaster.publish(Change(run_id=run_id, name=run["name"], event="updated",
+                                   status=run["status"], notify=False).to_json())
+        agents_changed("activity")
+        return note
+
+    @app.get("/api/runs/{run_id}/bundle", dependencies=readers)
+    def run_bundle(run_id: RunId):
+        """Everything about how a run is doing or how it ended, in one answer
+        (for agents debugging it)."""
+        return agents.bundle(run_id, store)
+
+    @app.get("/api/runs/{run_id}/checks", dependencies=readers)
+    def run_checks(run_id: RunId):
+        """What the run's monitoring is missing, with what to do."""
+        return agents.checks(run_id)
+
+    @app.get("/api/runs/{run_id}/similar", dependencies=readers)
+    def similar_to_run(run_id: RunId, limit: Annotated[int, Query(ge=1, le=50)] = 5,
+                       sameProject: bool = True):
+        """The runs with the closest settings to this one's."""
+        run = store.get_run(run_id)
+        return agents.similar(run["hyperparameters"], run["project"] if sameProject else None,
+                              limit, exclude=run_id)
+
+    @app.post("/api/similar", dependencies=readers)
+    def similar_runs(body: SimilarIn):
+        """The runs with the closest settings to [config]: before launching,
+        whether it (or nearly) was tried already."""
+        return agents.similar(body.config, body.project, body.limit)
+
+    @app.get("/api/suggestions", dependencies=readers)
+    def list_suggestions(project: Annotated[Optional[str], Query(max_length=200)] = None,
+                         status: Literal["open", "accepted", "dismissed", "all"] = "open"):
+        return agents.suggestions(project, None if status == "all" else status)
+
+    @app.post("/api/suggestions")
+    def suggest_run(body: SuggestionIn, who: Agent = Depends(require_agent)):
+        """An agent suggests a run to try next (shown in the app's family
+        tree until the person answers)."""
+        suggestion = agents.suggest(body, who)
+        agents_changed("suggestions")
+        agents_changed("activity")
+        return suggestion
+
+    @app.patch("/api/suggestions/{suggestion_id}", dependencies=auth)
+    def answer_suggestion(suggestion_id: AgentId, body: SuggestionUpdate):
+        """The person sends a suggestion to an agent (a card in To do,
+        assigned to it) or dismisses it."""
+        suggestion, card = agents.answer_suggestion(suggestion_id, body.status, body.assignee)
+        agents_changed("suggestions")
+        if card is not None:
+            card_changed(card["id"], "updated")
+        return {"suggestion": suggestion, "card": card}
 
     @app.post("/api/token/rotate", dependencies=auth)
     def rotate_token():
@@ -378,16 +548,18 @@ def create_app(
 
     @app.get("/api/runs")
     def list_runs(
+        request: Request,
         status: Optional[Literal["queued", "live", "finished", "crashed"]] = None,
-        # A default, not Annotated: annotations are strings here, and a
-        # closure's name can't be resolved from one.
-        role: str = Depends(require_writer),
+        authorization: Annotated[Optional[str], Header()] = None,
     ):
-        if role == "job" and status != "queued":
+        """Every run, newest first. The job token: queued jobs only
+        (`soliton queue`); agent tokens: all."""
+        who = identify(request, authorization)
+        if who.access == "job" and status != "queued":
             raise HTTPException(status_code=403, detail=JOB_TOKEN_REFUSED)
         return store.list_runs(status)
 
-    @app.get("/api/runs/{run_id}", dependencies=auth)
+    @app.get("/api/runs/{run_id}", dependencies=readers)
     def get_run(run_id: RunId):
         return store.get_run(run_id)
 
@@ -397,6 +569,10 @@ def create_app(
         """With the job token, an existing run only with its key (X-Run-Key)."""
         run, changes = store.put_run(run_id, body, role, x_run_key)
         publish(changes)
+        if changes and changes[0].event == "created" and not body.queued:
+            agents.run_started(run)
+            if (run.get("system") or {}).get("agent"):
+                agents_changed("activity")
         if any(change.event == "deleted" for change in changes):
             # The run took the place of its queued job, whose board links
             # now point at it: have the app reload the board.
@@ -501,42 +677,42 @@ def create_app(
         stop = store.stop_requested(run_id)
         return {"accepted": len(body.events), **({"stop": True} if stop else {})}
 
-    @app.get("/api/runs/{run_id}/metrics", dependencies=auth)
+    @app.get("/api/runs/{run_id}/metrics", dependencies=readers)
     def metrics(run_id: RunId, maxPoints: MaxPoints = 1000):
         return store.metrics(run_id, maxPoints)
 
-    @app.get("/api/runs/{run_id}/metrics/points", dependencies=auth)
+    @app.get("/api/runs/{run_id}/metrics/points", dependencies=readers)
     def metric_points(run_id: RunId, name: Annotated[str, Query(min_length=1, max_length=200)],
                       after: Annotated[int, Query(ge=-1)] = -1, limit: PageSize = 10_000):
         return store.metric_points(run_id, name, after, limit)
 
-    @app.get("/api/runs/{run_id}/metrics/summary", dependencies=auth)
+    @app.get("/api/runs/{run_id}/metrics/summary", dependencies=readers)
     def metric_summary(run_id: RunId):
         return store.metric_summary(run_id)
 
-    @app.get("/api/runs/{run_id}/layers", dependencies=auth)
+    @app.get("/api/runs/{run_id}/layers", dependencies=readers)
     def layers(run_id: RunId, maxPoints: MaxPoints = 500):
         return store.layers(run_id, maxPoints)
 
-    @app.get("/api/runs/{run_id}/grad-norms", dependencies=auth)
+    @app.get("/api/runs/{run_id}/grad-norms", dependencies=readers)
     def grad_norms(run_id: RunId):
         return store.grad_norms(run_id)
 
-    @app.get("/api/runs/{run_id}/images", dependencies=auth)
+    @app.get("/api/runs/{run_id}/images", dependencies=readers)
     def images(run_id: RunId):
         return store.images(run_id)
 
-    @app.get("/api/runs/{run_id}/images/snapshot", dependencies=auth)
+    @app.get("/api/runs/{run_id}/images/snapshot", dependencies=readers)
     def image(run_id: RunId, name: Annotated[str, Query(min_length=1, max_length=200)],
               step: Annotated[Optional[int], Query(ge=0)] = None):
         return store.image(run_id, name, step)
 
-    @app.get("/api/runs/{run_id}/fields", dependencies=auth)
+    @app.get("/api/runs/{run_id}/fields", dependencies=readers)
     def fields(run_id: RunId):
         """The logged fields and their steps (no data)."""
         return store.fields(run_id)
 
-    @app.get("/api/runs/{run_id}/fields/snapshot", dependencies=auth)
+    @app.get("/api/runs/{run_id}/fields/snapshot", dependencies=readers)
     def field_snapshot(
         run_id: RunId,
         name: Annotated[str, Query(min_length=1, max_length=200)],
@@ -545,17 +721,17 @@ def create_app(
         """One snapshot of a field (the latest without [step])."""
         return store.field_snapshot(run_id, name, step)
 
-    @app.get("/api/runs/{run_id}/evals", dependencies=auth)
+    @app.get("/api/runs/{run_id}/evals", dependencies=readers)
     def evals(run_id: RunId):
         """Validation-set summaries (run.log_eval), per name and step."""
         return store.items(run_id, "eval")
 
-    @app.get("/api/runs/{run_id}/output", dependencies=auth)
+    @app.get("/api/runs/{run_id}/output", dependencies=readers)
     def output(run_id: RunId):
         """The latest lines the run's script printed (its output and errors)."""
         return store.output(run_id)
 
-    @app.get("/api/runs/{run_id}/curves", dependencies=auth)
+    @app.get("/api/runs/{run_id}/curves", dependencies=readers)
     def curves(run_id: RunId):
         """Curves (run.log_curve), per name and step."""
         return store.items(run_id, "curve")
@@ -563,12 +739,12 @@ def create_app(
     def dataset_changed(dataset_id: str, event: str) -> None:
         broadcaster.publish({"type": "dataset", "event": event, "datasetId": dataset_id})
 
-    @app.get("/api/datasets", dependencies=auth)
+    @app.get("/api/datasets", dependencies=readers)
     def list_datasets():
         """Every dataset, most recently updated first (without previews)."""
         return store.list_datasets()
 
-    @app.get("/api/datasets/{dataset_id}", dependencies=auth)
+    @app.get("/api/datasets/{dataset_id}", dependencies=readers)
     def get_dataset(dataset_id: RunId):
         return store.get_dataset(dataset_id)
 
@@ -590,16 +766,41 @@ def create_app(
     def card_changed(card_id: str, event: str) -> None:
         broadcaster.publish({"type": "board", "event": event, "cardId": card_id})
 
-    @app.get("/api/board", dependencies=auth)
-    def list_board():
-        """Every card on this server, by project, column and position."""
-        return store.list_board()
+    @app.get("/api/board")
+    def list_board(assignedTo: Annotated[Optional[str], Query(max_length=32)] = None,
+                   who: Agent = Depends(require_reader)):
+        """Every card on this server, by project, column and position.
+        assignedTo: a token id, or "me" (an agent token's own cards)."""
+        if assignedTo == "me":
+            assignedTo = who.token_id or "-"
+        return agents.list_board(assignedTo)
 
-    @app.put("/api/board/{card_id}", dependencies=auth)
-    def put_board_card(card_id: RunId, body: BoardCardIn):
-        """Adds a card or replaces it whole (the app makes its id)."""
-        card = store.put_board_card(card_id, body)
+    @app.put("/api/board/{card_id}")
+    def put_board_card(card_id: RunId, body: BoardCardIn, who: Agent = Depends(require_agent)):
+        """Adds a card or replaces it whole (the app makes its id). An agent
+        token can only add cards: it changes them with PATCH."""
+        existed = agents.get_card(card_id) is not None
+        if who.access != "main" and existed:
+            raise HTTPException(status_code=409, detail=(
+                "This card exists: agents change cards with PATCH /api/board/{id}, "
+                "which keeps what the person wrote."))
+        store.put_board_card(card_id, body)
+        card = agents.get_card(card_id)
         card_changed(card_id, "updated")
+        if who.is_agent:
+            agents.record(who, "card-updated" if existed else "card-created", "card", card_id,
+                          f"{'Saved' if existed else 'Added'} card {body.title}")
+            agents_changed("activity")
+        return card
+
+    @app.patch("/api/board/{card_id}")
+    def patch_board_card(card_id: RunId, body: BoardCardPatch,
+                         who: Agent = Depends(require_agent)):
+        """An agent's change to a card: move it, add a note, tick or add
+        checklist items, link runs. What it doesn't name stays."""
+        card = agents.patch_card(card_id, body, who)
+        card_changed(card_id, "updated")
+        agents_changed("activity")
         return card
 
     @app.delete("/api/board/{card_id}", dependencies=auth)
@@ -608,7 +809,7 @@ def create_app(
         card_changed(card_id, "deleted")
         return Response(status_code=204)
 
-    @app.get("/api/metrics/latest", dependencies=auth)
+    @app.get("/api/metrics/latest", dependencies=readers)
     def latest_metrics(names: Annotated[str, Query(min_length=1, max_length=2000)]):
         """For sweeps: {run id: {metric: {latest, min}}} for the
         comma-separated metric [names] (at most 20)."""

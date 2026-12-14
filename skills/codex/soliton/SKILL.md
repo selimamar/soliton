@@ -1,6 +1,6 @@
 ---
 name: soliton
-description: Add Soliton monitoring to computations so they can be followed live in the Soliton app, and read monitored runs back for analysis. Use when writing, editing, wrapping or submitting a training script, a simulation or solver run, or a job script (Slurm/Sherlock, Modal, cloud, local), even if Soliton isn't mentioned, and when analysing or plotting runs that are on a Soliton server. Not for unrelated code.
+description: Add Soliton monitoring to computations so they can be followed live in the Soliton app, read monitored runs back for analysis, debug monitored runs, and work through Soliton board cards assigned to you. Use when writing, editing, wrapping or submitting a training script, a simulation or solver run, or a job script (Slurm/Sherlock, Modal, cloud, local), even if Soliton isn't mentioned, and when analysing or plotting runs that are on a Soliton server. Not for unrelated code.
 ---
 
 # Soliton monitoring
@@ -24,8 +24,14 @@ computes.
    terminal and paste the token at its hidden prompt, never in the chat
    (see references/where-it-runs.md). A "redirects to" error means the
    logger refused to send the token elsewhere: use that address only if the
-   user confirms it is their server. No secrets on the command line or in job
-   scripts either: the logger records both (and the git commit) for rerunning
+   user confirms it is their server. Three kinds of token: the **main** one
+   is the user's (the app); the **job** one, in `~/.soliton_env`, only
+   sends run data; an **agent** token, in `~/.soliton_agent_env`, is yours
+   for reading runs and the board (and, with Agent access, notes, cards and
+   suggested runs). An agent token can't send run data: never put it in
+   `SOLITON_TOKEN` or a job script (references/agents.md). No secrets on
+   the command line or in job scripts either: the logger records both (and
+   the git commit) for rerunning
    from the app, hiding only values named like a token, password or key.
 2. Don't change the science: same inputs, numerics and outputs. Don't catch
    exceptions to hide a crash. Don't replace NaN before logging it (the
@@ -46,7 +52,8 @@ computes.
    | A Python simulation or solver | `soliton.simulate(...)`, `sim.log(..., t=t)` | `references/recipes.md` |
    | Any other program (compiled solver, community code, MPI launch, shell pipeline) | launch it through `scripts/monitor_solver.py`, unchanged | `references/other-programs.md` |
    | Making or using a dataset | `soliton.register_dataset(path)` | `references/recipes.md` |
-   | Analysing runs already monitored (figures, tables) | `soliton.runs(...)`, `run.metric(name)`, `runs.table(...)`, with the main token | `references/recipes.md` |
+   | Analysing runs already monitored (figures, tables) | `soliton.runs(...)`, `run.metric(name)`, `runs.table(...)`, with the main token or an agent token | `references/recipes.md` |
+   | Debugging a monitored run, checking whether settings ran already, board cards assigned to you | the `soliton` MCP tools (`run_bundle`, `similar_runs`, `list_cards`, ...) | `references/agents.md` |
 
    `run.watch(model)` also records the model's family (its class), which
    the app groups runs by and shows as an animal on its farm.
@@ -76,10 +83,16 @@ computes.
    `PYTHONPATH` or installed, `SOLITON_DIR` for the local copy, the
    server's environment. In Slurm job scripts: `#SBATCH --signal=B:TERM@60`
    and `exec python ...` when Python is the script's last command, so a
-   time limit is reported. Submit with `soliton sbatch` (sbatch's options)
-   so the job shows as Queued while it waits.
+   time limit is reported, and `export SOLITON_AGENT=openai
+   SOLITON_AGENT_PROJECT=<repository>` so the app shows which agent ran it
+   (inside Codex's own shell it is recognised by itself). Submit with
+   `soliton sbatch` (sbatch's options) so the job shows as Queued while it
+   waits. Before launching, `similar_runs` (references/agents.md) shows
+   whether the same settings ran already.
 
-4. **Check it works** with a short version first (a few hundred steps, a
+4. **Check it works**: `python3 -m soliton doctor <script> <job script>`
+   reads them (runs nothing) and lists what the monitoring is missing, each
+   with the fix; fix its warnings. Then a short version first (a few hundred steps, a
    coarse grid, a short time limit): the run is listed by the server
    (`curl -s -H "Authorization: Bearer $SOLITON_TOKEN" "$SOLITON_SERVER/api/runs"`;
    a 403 means a job token: check `$SOLITON_DIR/<run id>/upload.json`
@@ -100,6 +113,8 @@ computes.
 
 - `scripts/monitor_solver.py`: the wrapper for programs that aren't Python.
   `python3 scripts/monitor_solver.py --help` explains every option.
+- `references/agents.md`: the `soliton mcp` tools (debugging runs, the
+  board, notes, suggested runs) and setting them up.
 - The Soliton repository has the full reference (`docs/for-agents.md`) and
   the logger's API (`logger/README.md`), for anything these files don't
   cover.

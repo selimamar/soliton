@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import '../models/agent.dart';
 import '../models/board_card.dart';
+import 'mock/mock_agents.dart';
 import 'services/api_client.dart';
 
 /// Where one server's part of the board is kept. The app pools every
@@ -131,6 +133,7 @@ class MemoryBoardSource implements BoardSource {
         project: 'aerodynamics',
         column: BoardColumn.todo,
         notes: 'Three resolutions, compare the Strouhal number.',
+        assignee: CardAssignee(id: demoCodexTokenId, agent: demoCodex),
         links: [
           BoardLink(kind: BoardLinkKind.run, id: 'cylinder-wake-re200'),
           BoardLink(kind: BoardLinkKind.dataset, id: 'cylinder-wake-fields'),
@@ -162,6 +165,8 @@ class MemoryBoardSource implements BoardSource {
     final old = _cards[card.id];
     final saved = BoardCard.fromJson({
       ...card.toJson(),
+      // As the server sends it back: with its agent.
+      'assignee': card.assignee?.toJson(),
       'id': card.id,
       'createdAt': (old?.createdAt ?? now).toUtc().toIso8601String(),
       'updatedAt': now.toUtc().toIso8601String(),

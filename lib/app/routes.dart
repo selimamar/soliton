@@ -8,6 +8,9 @@ abstract final class AppRoutes {
   /// How much space runs take on the server, and thinning old ones.
   static const storage = '/settings/storage';
 
+  /// Coding agents' tokens, and what agents did.
+  static const agents = '/settings/agents';
+
   /// Runs of a project side by side by what they varied.
   static const sweep = '/sweep';
 

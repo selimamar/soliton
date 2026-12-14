@@ -1,3 +1,4 @@
+import '../models/agent.dart';
 import '../models/dataset.dart';
 import '../models/field_snapshot.dart';
 import '../models/layer_stats.dart';
@@ -177,6 +178,22 @@ class ApiRunRepository implements RunRepository {
   @override
   Future<void> deleteDataset(String datasetId) =>
       _client.delete('/datasets/${Uri.encodeComponent(datasetId)}');
+
+  @override
+  Future<List<RunCheck>> fetchChecks(String runId) async {
+    final Object? json;
+    try {
+      json = await _client.getJson('${_runPath(runId)}/checks');
+    } on NotFoundException {
+      // A server older than checks answers 404 too; a missing run shows on
+      // its own page.
+      return const [];
+    }
+    return [
+      for (final item in json! as List)
+        if (item is Map<String, Object?>) RunCheck.fromJson(item),
+    ];
+  }
 
   static String _runPath(String runId) => '/runs/${Uri.encodeComponent(runId)}';
 

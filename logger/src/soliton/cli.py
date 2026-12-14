@@ -1,6 +1,6 @@
 """`soliton` command: save the server and token for jobs (setup), upload saved
-runs, register datasets, submit Slurm jobs that show while queued, or run a
-demo training."""
+runs, register datasets, submit Slurm jobs that show while queued, check
+monitoring code (doctor), serve agents (mcp), or run a demo training."""
 
 from __future__ import annotations
 
@@ -176,6 +176,18 @@ def queue(args) -> int:
     return 0
 
 
+def mcp(args) -> int:
+    from ._mcp import main as mcp_main
+
+    return mcp_main(args)
+
+
+def doctor(args) -> int:
+    from ._doctor import main as doctor_main
+
+    return doctor_main(args)
+
+
 def demo(args) -> int:
     from ._demo import train
 
@@ -229,10 +241,28 @@ def main(argv: Optional[List[str]] = None) -> None:
         help="save the server's address and a token in ~/.soliton_env for jobs (asks for the token)",
     )
     setup_parser.add_argument("--server", help="the server's address (asked if not given)")
-    setup_parser.add_argument("--file", default="~/.soliton_env", help="default: ~/.soliton_env")
+    setup_parser.add_argument("--file", help="default: ~/.soliton_env (--agent: ~/.soliton_agent_env)")
+    setup_parser.add_argument("--agent", action="store_true",
+                              help="for a coding agent: an agent token, for `soliton mcp`")
     setup_parser.add_argument("--no-check", action="store_true",
                               help="save without checking the token with the server")
     setup_parser.set_defaults(handler=setup)
+
+    mcp_parser = commands.add_parser(
+        "mcp", help="Soliton as tools for coding agents (MCP over stdin/stdout): "
+                    "claude mcp add soliton -- python3 -m soliton mcp",
+    )
+    mcp_parser.add_argument("--env-file", help="default: ~/.soliton_agent_env (soliton setup --agent)")
+    mcp_parser.add_argument("--server", help="default: from the env file or $SOLITON_SERVER")
+    mcp_parser.set_defaults(handler=mcp)
+
+    doctor_parser = commands.add_parser(
+        "doctor", help="check what a script's or job script's monitoring is missing (or a run's)",
+    )
+    doctor_parser.add_argument("paths", nargs="*", help="Python scripts, Slurm job scripts or folders")
+    doctor_parser.add_argument("--run", help="also check this run on the server")
+    doctor_parser.add_argument("--json", action="store_true", help="for agents")
+    doctor_parser.set_defaults(handler=doctor)
 
     queue_parser = commands.add_parser(
         "queue", help="update what Slurm says of the jobs the app shows as queued (from soliton sbatch)"

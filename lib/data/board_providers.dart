@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/agent.dart';
 import '../models/board_card.dart';
 import '../models/dataset.dart';
 import '../models/run.dart';
+import 'agent_repository.dart';
 import 'api_run_repository.dart';
 import 'board_repository.dart';
 import 'combined_run_repository.dart';
@@ -14,13 +16,51 @@ import 'services/server_connection.dart';
 import 'services/settings_store.dart';
 
 /// One place cards are kept: a server ([server]; null on demo data) with
-/// its part of the board and its runs.
+/// its part of the board, its runs and its coding agents.
 class BoardPlace {
-  const BoardPlace({required this.server, required this.source, required this.runs});
+  const BoardPlace({
+    required this.server,
+    required this.source,
+    required this.runs,
+    this.agents = const _NoAgents(),
+  });
 
   final SavedServer? server;
   final BoardSource source;
   final RunRepository runs;
+  final AgentSource agents;
+}
+
+/// Agents of a place that has none.
+class _NoAgents implements AgentSource {
+  const _NoAgents();
+
+  @override
+  Future<List<AgentToken>> fetchTokens() => Future.error(const AgentsNotSupportedException());
+
+  @override
+  Future<NewAgentToken> createToken({
+    required String name,
+    required String provider,
+    required String project,
+    required AgentAccess access,
+  }) => Future.error(const AgentsNotSupportedException());
+
+  @override
+  Future<void> deleteToken(String tokenId) async {}
+
+  @override
+  Future<List<AgentActivity>> fetchActivity({int limit = 100}) async => const [];
+
+  @override
+  Future<List<SuggestedRun>> fetchSuggestions() async => const [];
+
+  @override
+  Future<SuggestionAnswer> answerSuggestion(
+    String suggestionId, {
+    required bool accept,
+    String? assignee,
+  }) => Future.error(const AgentsNotSupportedException());
 }
 
 /// A card and the server it is saved on (null on demo data).
@@ -96,6 +136,12 @@ class BoardState {
 /// The demo board (kept while the app runs, so edits stay).
 final demoBoardSourceProvider = Provider<BoardSource>((ref) => MemoryBoardSource.demo());
 
+/// The demo's coding agents (kept while the app runs); a suggestion sent to
+/// one becomes a card on the demo board.
+final demoAgentSourceProvider = Provider<AgentSource>(
+  (ref) => MemoryAgentSource.demo(board: ref.watch(demoBoardSourceProvider)),
+);
+
 /// Where the board's cards are: every saved server with a token, whichever
 /// one the runs list shows, so there is one board for all of them. With no
 /// server, the demo board while demo data is on, else nothing.
@@ -104,7 +150,14 @@ final boardPlacesProvider = Provider<List<BoardPlace>>((ref) {
   if (connections.isEmpty) {
     final runs = ref.watch(runRepositoryProvider);
     if (runs is EmptyRunRepository) return const [];
-    return [BoardPlace(server: null, source: ref.watch(demoBoardSourceProvider), runs: runs)];
+    return [
+      BoardPlace(
+        server: null,
+        source: ref.watch(demoBoardSourceProvider),
+        runs: runs,
+        agents: ref.watch(demoAgentSourceProvider),
+      ),
+    ];
   }
   final factory = ref.watch(apiClientFactoryProvider);
   final clients = [for (final (server, connection) in connections) (server, factory(connection))];
@@ -115,7 +168,12 @@ final boardPlacesProvider = Provider<List<BoardPlace>>((ref) {
   });
   return [
     for (final (server, client) in clients)
-      BoardPlace(server: server, source: ApiBoardSource(client), runs: ApiRunRepository(client)),
+      BoardPlace(
+        server: server,
+        source: ApiBoardSource(client),
+        runs: ApiRunRepository(client),
+        agents: ApiAgentSource(client),
+      ),
   ];
 });
 

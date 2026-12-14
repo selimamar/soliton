@@ -13,6 +13,7 @@ RUN_KEYS = {
     "totalSteps", "currentEpoch", "totalEpochs", "hyperparameters", "architecture",
     "lossPreview", "statusMessage", "tags", "notes", "system", "simulation",
     "datasets", "resumedAtStep", "stopRequestedAt", "jobs", "health", "thinnedAt", "thinnedTo",
+    "agentNotes",
 }
 LAYER_KEYS = {
     "layerName", "activationMean", "activationStd", "gradNorm", "activationHistogram",

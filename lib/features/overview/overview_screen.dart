@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/routes.dart';
 import '../../app/theme.dart';
+import '../../data/agent_providers.dart';
 import '../../data/board_providers.dart';
 import '../../data/providers.dart';
 import '../../models/run.dart';
@@ -100,7 +101,12 @@ class OverviewScreen extends ConsumerWidget {
                 FoldingCard(
                   title: 'How you got here',
                   summary: _treeSummary(overview.projects),
-                  child: RunTreeBoard(projects: overview.projects, metrics: metrics, onOpen: open),
+                  child: RunTreeBoard(
+                    projects: overview.projects,
+                    metrics: metrics,
+                    onOpen: open,
+                    suggestions: ref.watch(suggestionsProvider).value ?? const [],
+                  ),
                 ),
               ],
             ],

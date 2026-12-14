@@ -1,3 +1,5 @@
+import 'agent.dart';
+
 /// The board's columns, left to right.
 enum BoardColumn {
   ideas('Ideas'),
@@ -77,6 +79,7 @@ class BoardCard {
     this.links = const [],
     this.tag,
     this.due,
+    this.assignee,
     this.createdAt,
     this.updatedAt,
   });
@@ -101,6 +104,7 @@ class BoardCard {
       _ => null,
     },
     due: _day(json['due']),
+    assignee: CardAssignee.fromJson(json['assignee']),
     createdAt: _time(json['createdAt']),
     updatedAt: _time(json['updatedAt']),
   );
@@ -123,6 +127,9 @@ class BoardCard {
 
   /// A day (its time is midnight, local).
   final DateTime? due;
+
+  /// The agent working on it (an agent token's), or null.
+  final CardAssignee? assignee;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -139,6 +146,8 @@ class BoardCard {
     'links': [for (final link in links) link.toJson()],
     'tag': tag,
     'due': due == null ? null : formatDay(due!),
+    // The server takes the agent token's id (older servers ignore it).
+    'assignee': assignee?.id,
   };
 
   BoardCard copyWith({
@@ -151,6 +160,7 @@ class BoardCard {
     List<BoardLink>? links,
     String? Function()? tag,
     DateTime? Function()? due,
+    CardAssignee? Function()? assignee,
   }) => BoardCard(
     id: id,
     title: title ?? this.title,
@@ -162,6 +172,7 @@ class BoardCard {
     links: List.unmodifiable(links ?? this.links),
     tag: tag == null ? this.tag : tag(),
     due: due == null ? this.due : due(),
+    assignee: assignee == null ? this.assignee : assignee(),
     createdAt: createdAt,
     updatedAt: updatedAt,
   );

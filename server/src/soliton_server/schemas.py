@@ -532,3 +532,78 @@ class BoardCardIn(_In):
     tag: Optional[Tag] = None
     # A day, "2026-11-18".
     due: Optional[Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]] = None
+    # The agent token whose agent works on it (Settings → Agents), or None.
+    assignee: Optional[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$")]] = None
+
+
+class BoardCardPatch(_In):
+    """An agent's change to a card: only what is given changes. [note] is
+    added to the card's notes (with who wrote it), never replacing them;
+    [check] ticks (or unticks) checklist items by their text; [addLinks]
+    links runs or datasets."""
+
+    title: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                                     max_length=200)]] = None
+    column: Optional[BoardColumn] = None
+    note: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                                    max_length=2000)]] = None
+    addChecklist: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                                         max_length=300)]] = Field(
+        default_factory=list, max_length=20)
+    check: dict[Annotated[str, StringConstraints(max_length=300)], bool] = Field(
+        default_factory=dict, max_length=100)
+    addLinks: list[BoardLinkIn] = Field(default_factory=list, max_length=20)
+
+
+# Agents ------------------------------------------------------------------
+
+AgentProvider = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
+AgentProject = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+class AgentTokenIn(_In):
+    """A token for one agent (the app's Settings → Agents)."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    provider: AgentProvider = ""
+    project: AgentProject = ""
+    # "read": read runs, data and the board. "agent": also write notes on
+    # runs, update board cards and suggest runs (never delete anything).
+    access: Literal["read", "agent"] = "read"
+
+
+class AgentNoteIn(_In):
+    """A note an agent writes on a run, e.g. what it found."""
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+SettingName = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+SettingValue = Annotated[str, StringConstraints(max_length=1000)]
+
+
+class SuggestionIn(_In):
+    """A run an agent suggests trying: [parent]'s settings with [changes]
+    (setting → new value; "" removes it), and why."""
+
+    project: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+    parent: Optional[Annotated[str, StringConstraints(pattern=RUN_ID_PATTERN)]] = None
+    changes: dict[SettingName, SettingValue] = Field(min_length=1, max_length=50)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+
+
+class SuggestionUpdate(_In):
+    """The person's answer from the app: send it to an agent (a card in To
+    do, assigned to [assignee], default the agent that suggested it) or
+    dismiss it."""
+
+    status: Literal["accepted", "dismissed"]
+    assignee: Optional[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$")]] = None
+
+
+class SimilarIn(_In):
+    """Settings to find the closest earlier runs to (before launching)."""
+
+    config: dict[SettingName, SettingValue] = Field(max_length=HYPERPARAMETERS_KEPT)
+    project: Optional[Annotated[str, StringConstraints(max_length=200)]] = None
+    limit: int = Field(default=5, ge=1, le=50)

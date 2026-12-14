@@ -34,6 +34,7 @@ void main() {
         '/compute/burgers-shock-fd',
         '/data',
         '/data/ns2d-vorticity-v3',
+        '/settings/agents',
       ]) {
         testWidgets('$location meets accessibility guidelines ($name)', (tester) async {
           final handle = tester.ensureSemantics();

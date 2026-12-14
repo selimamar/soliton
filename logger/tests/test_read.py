@@ -94,7 +94,7 @@ def test_to_pandas(server, tmp_path):
 def test_the_job_token_cant_read_and_says_so(server, tmp_path):
     job_token = httpx.post(server.url + "/api/job-token",
                            headers={"Authorization": f"Bearer {TOKEN}"}).json()["token"]
-    with pytest.raises(PermissionError, match="needs the server's main token"):
+    with pytest.raises(PermissionError, match="needs the server's main token or an agent token"):
         soliton.runs(server=server.url, token=job_token)
     with pytest.raises(PermissionError, match="rejected the token"):
         soliton.runs(server=server.url, token="wrong-token-of-some-length")
@@ -102,10 +102,29 @@ def test_the_job_token_cant_read_and_says_so(server, tmp_path):
         soliton.get_run("no-such-run", server=server.url, token=TOKEN)
 
 
-def test_without_a_server_or_reachable_one(monkeypatch):
+def test_agent_tokens_read_and_stand_in_for_the_job_token(server, tmp_path, monkeypatch):
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    agent = httpx.post(server.url + "/api/agent-tokens", headers=headers,
+                       json={"name": "Claude", "access": "read"}).json()["token"]
+    assert len(soliton.runs(server=server.url, token=agent)) >= 0
+    # The shell has the job token (as on a cluster), the agent file an agent token.
+    job_token = httpx.post(server.url + "/api/job-token", headers=headers).json()["token"]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".soliton_agent_env").write_text(
+        f"export SOLITON_SERVER={server.url}\nexport SOLITON_TOKEN={agent}\n")
+    monkeypatch.setenv("SOLITON_SERVER", server.url)
+    monkeypatch.setenv("SOLITON_TOKEN", job_token)
+    soliton.runs()  # No PermissionError: read with the agent token.
+    monkeypatch.delenv("SOLITON_SERVER")
+    monkeypatch.delenv("SOLITON_TOKEN")
+    soliton.runs()  # Nothing in the environment: the agent file.
+
+
+def test_without_a_server_or_reachable_one(monkeypatch, tmp_path):
     monkeypatch.delenv("SOLITON_SERVER", raising=False)
     monkeypatch.delenv("SOLITON_TOKEN", raising=False)
-    with pytest.raises(ValueError, match="needs a server and its main token"):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(ValueError, match="needs a server and its main token or an agent token"):
         soliton.runs()
     with pytest.raises(ConnectionError, match="can't reach"):
         soliton.runs(server="http://127.0.0.1:9", token="x")
