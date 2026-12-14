@@ -1,11 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliton/data/empty_run_repository.dart';
 import 'package:soliton/features/overview/overview_charts.dart';
+import 'package:soliton/features/overview/lab_clock.dart';
 import 'package:soliton/features/overview/overview_data.dart';
 import 'package:soliton/features/overview/run_calendar.dart';
+import 'package:soliton/features/overview/run_tree.dart';
+import 'package:soliton/features/overview/recap.dart';
 import 'package:soliton/features/run_detail/run_detail_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:soliton/models/board_card.dart';
+import 'package:soliton/shared/widgets/fold_open.dart';
 import 'package:soliton/models/layer_info.dart';
 import 'package:soliton/models/metric_series.dart';
 import 'package:soliton/models/run.dart';
@@ -24,6 +28,7 @@ Run run(
   Duration? length,
   int gpus = 1,
   double? cpuCores,
+  Map<String, String> settings = const {},
 }) {
   final start = now.subtract(ago);
   return Run(
@@ -40,7 +45,7 @@ Run run(
     totalSteps: 0,
     currentEpoch: 0,
     totalEpochs: 0,
-    hyperparameters: const {},
+    hyperparameters: settings,
     architecture: const LayerInfo(name: 'm', type: 'M'),
     lossPreview: const [],
     system: SystemInfo(
@@ -158,7 +163,7 @@ void main() {
       expect(c.cpuHours, closeTo(30, 1e-9));
     });
 
-    test('progress: the preferred metric, and a step each time the best fell', () {
+    test('best: the preferred metric, the lowest value', () {
       LatestMetric m(double min) => LatestMetric(latest: min * 1.1, min: min);
       final o = Overview.of(
         [
@@ -179,18 +184,10 @@ void main() {
       final p = o.projects.single;
       expect(p.metric, MetricKeys.relL2);
       expect(p.best!.run.id, 'live');
-      expect([for (final s in p.progress) s.value], [0.2, 0.1, 0.05]);
-      // Run after run in the order they started, each at the compute hours of
-      // every run up to it: 1, then 3 (of 1 h runs), then the live one's 2 h
-      // so far.
-      expect(
-        [for (final s in p.progress) s.compute],
-        [closeTo(1, 1e-9), closeTo(3, 1e-9), closeTo(5, 1e-9)],
-      );
-      expect(p.sinceBest, 0, reason: 'a live run counts from now');
+      expect(p.best!.value, 0.05);
     });
 
-    test('progress without any loss logged', () {
+    test('best without any loss logged', () {
       final o = Overview.of(
         [run('sim', ago: const Duration(days: 1))],
         period: OverviewPeriod.month,
@@ -201,30 +198,200 @@ void main() {
     });
   });
 
-  test('progress: steps along the compute spent, down as the best falls', () {
-    LatestMetric m(double min) => LatestMetric(latest: min, min: min);
-    final o = Overview.of(
-      [
-        run('early', ago: const Duration(days: 20), length: const Duration(hours: 10)),
-        run('late', ago: const Duration(days: 10), length: const Duration(hours: 10)),
-        run('worse', ago: const Duration(days: 5), length: const Duration(hours: 20)),
-      ],
-      period: OverviewPeriod.month,
-      now: now,
-      metrics: {
-        'early': {MetricKeys.valLoss: m(0.4)},
-        'late': {MetricKeys.valLoss: m(0.1)},
-        'worse': {MetricKeys.valLoss: m(0.3)},
-      },
-    );
-    final p = o.projects.single;
-    expect(p.compute, closeTo(40, 1e-9));
-    expect(p.sinceBest, closeTo(20, 1e-9), reason: 'the last 20 compute hours beat nothing');
-    final layout = ProgressLayout(p, 310);
-    // 10 and 20 of 40 compute hours, inside 5 px either side.
-    expect(layout.steps.map((s) => s.dx), [closeTo(80, 0.5), closeTo(155, 0.5)]);
-    expect(layout.steps.last.dy, greaterThan(layout.steps.first.dy), reason: 'lower is better');
-    expect(layout.steps.every((s) => s.dy >= 0 && s.dy <= ProgressLayout.height), isTrue);
+  group('RunTree', () {
+    LatestMetric m(double v) => LatestMetric(latest: v, min: v);
+    const base = {'Width': '32', 'Modes': '8', 'Optimizer': 'Adam'};
+
+    test('each run under the earlier one with the closest settings', () {
+      final runs = [
+        run('a', ago: const Duration(days: 5), settings: base),
+        run('b', ago: const Duration(days: 4), settings: {...base, 'Width': '64'}),
+        run('c', ago: const Duration(days: 3), settings: {...base, 'Width': '64', 'Modes': '16'}),
+        run('d', ago: const Duration(days: 2), settings: {...base, 'Optimizer': 'SGD'}),
+        run(
+          'e',
+          ago: const Duration(days: 1),
+          status: RunStatus.crashed,
+          settings: {...base, 'Width': '64', 'Modes': '16', 'Dropout': '0.1'},
+        ),
+        // Nothing in common with the others: a tree of its own.
+        run('other', ago: const Duration(hours: 5), settings: const {'Depth': '50'}),
+      ];
+      final tree = RunTree.of(
+        runs,
+        metric: MetricKeys.valLoss,
+        metrics: {
+          'a': {MetricKeys.valLoss: m(0.5)},
+          'b': {MetricKeys.valLoss: m(0.4)},
+          'c': {MetricKeys.valLoss: m(0.2)},
+          'd': {MetricKeys.valLoss: m(0.6)},
+        },
+      );
+      // Depth first: a's children b and d fork; b's only child c continues
+      // its line, as does c's only child e.
+      expect([for (final n in tree.rows) n.run.id], ['a', 'b', 'c', 'e', 'd', 'other']);
+      expect([for (final n in tree.rows) n.column], [0, 1, 1, 1, 1, 0]);
+      expect([for (final n in tree.rows) n.parent?.id], [null, 'a', 'b', 'c', 'a', null]);
+      expect([for (final n in tree.rows) n.parentRow], [null, 0, 1, 2, 0, null]);
+      expect(
+        [for (final n in tree.rows) n.outcome],
+        [
+          TreeOutcome.first,
+          TreeOutcome.better,
+          TreeOutcome.better,
+          TreeOutcome.crashed,
+          TreeOutcome.worse,
+          TreeOutcome.first,
+        ],
+      );
+      expect(tree.rows[2].changes, ['Modes 8 → 16']);
+      expect(tree.rows[3].changes, ['Dropout 0.1']);
+      expect(tree.best!.id, 'c');
+    });
+
+    test('settingsChanges and settingsDistance', () {
+      expect(settingsChanges(const {'a': '1', 'b': '2'}, const {'a': '3', 'c': '4'}), [
+        'a 1 → 3',
+        'c 4',
+        'no b',
+      ]);
+      expect(settingsDistance(const {'a': '1', 'b': '2'}, const {'a': '3', 'c': '4'}), 3);
+      expect(settingsDistance(base, base), 0);
+    });
+
+    test('TreeLayout: forks deeper than the last column stay in it', () {
+      final rows = [
+        for (var i = 0; i < 9; i++)
+          TreeNode(
+            run: run('r$i', ago: Duration(days: 9 - i)),
+            parent: null,
+            changes: const [],
+            value: null,
+            outcome: TreeOutcome.first,
+            column: i,
+            parentRow: null,
+          ),
+      ];
+      final layout = TreeLayout(rows);
+      expect(layout.columns, TreeLayout.maxColumns);
+      expect(layout.dotOf(8).dx, layout.dotOf(TreeLayout.maxColumns - 1).dx);
+      expect(layout.dotOf(1).dy, 1.5 * TreeLayout.rowHeight);
+    });
+  });
+
+  group('LabClock', () {
+    Run startedAt(String id, int hour, {RunStatus status = RunStatus.finished}) =>
+        run(id, ago: now.difference(DateTime(2026, 12, 10, hour, 30)), status: status);
+
+    test('runs by the hour they started; crashes among those that ended', () {
+      final clock = LabClock.of([
+        for (var i = 0; i < 3; i++) startedAt('late$i', 1, status: RunStatus.crashed),
+        startedAt('late-ok', 2),
+        for (var i = 0; i < 6; i++) startedAt('day$i', 14),
+        startedAt('day-crash', 15, status: RunStatus.crashed),
+        startedAt('live', 15, status: RunStatus.live),
+        startedAt('waiting', 15, status: RunStatus.queued),
+      ]);
+      expect(clock.started[1], 3);
+      expect(clock.started[15], 2, reason: 'queued jobs are left out');
+      expect(clock.totalStarted, 12);
+      expect(clock.totalEnded, 11, reason: 'not the live run');
+      expect(clock.crashRate, closeTo(4 / 11, 1e-9));
+      expect(clock.busiest, 14);
+      final risky = clock.riskiest!;
+      expect((risky.from, risky.hours), (1, 2));
+      expect(risky.contains(2), isTrue);
+      expect(risky.contains(3), isFalse);
+      // 3 of 4 against 1 of 7: 5.25 times, whole from 3× up.
+      expect(risky.sentence, 'Runs started between 1 am and 3 am crash 5× as often (3 of 4).');
+    });
+
+    test('no stretch stands out with crashes spread evenly', () {
+      final clock = LabClock.of([
+        for (var h = 0; h < 24; h++)
+          startedAt('r$h', h, status: h.isEven ? RunStatus.crashed : RunStatus.finished),
+      ]);
+      expect(clock.riskiest, isNull);
+      expect(clock.crashRate, 0.5);
+    });
+
+    test('hourLabel and LabClockLayout.hourAt', () {
+      expect(
+        [
+          for (final h in [0, 6, 12, 18, 24]) hourLabel(h),
+        ],
+        ['midnight', '6 am', 'noon', '6 pm', 'midnight'],
+      );
+      final layout = LabClockLayout(300);
+      final c = layout.center;
+      final r = (layout.inner + layout.outer) / 2;
+      expect(layout.hourAt(c + Offset(1, -r)), 0, reason: 'just right of the top');
+      expect(layout.hourAt(c + Offset(r, 1)), 6);
+      expect(layout.hourAt(c + Offset(-1, r)), 12);
+      expect(layout.hourAt(c + Offset(-r, -1)), 18);
+      expect(layout.hourAt(c), isNull, reason: 'the middle');
+    });
+  });
+
+  group('Recap', () {
+    final monday = DateTime(2026, 12, 7);
+    LatestMetric m(double v) => LatestMetric(latest: v, min: v);
+
+    test('compute, crashes, the biggest spender and the new best', () {
+      final recap = Recap.of(
+        [
+          // Before the week: the bar to beat.
+          run('old', project: 'a', ago: const Duration(days: 10)),
+          run(
+            'a-week',
+            project: 'a',
+            ago: const Duration(days: 4),
+            gpus: 2,
+            length: const Duration(hours: 3),
+          ),
+          run('b-week', project: 'b', ago: const Duration(days: 3)),
+          run(
+            'crash',
+            project: 'b',
+            ago: const Duration(days: 2),
+            status: RunStatus.crashed,
+            length: const Duration(hours: 2),
+          ),
+          run('waiting', project: 'b', ago: const Duration(hours: 2), status: RunStatus.queued),
+        ],
+        from: monday,
+        until: DateTime(2026, 12, 14),
+        now: now,
+        metrics: {
+          'old': {MetricKeys.valLoss: m(0.5)},
+          'a-week': {MetricKeys.valLoss: m(0.4)},
+          'b-week': {MetricKeys.valLoss: m(0.1)},
+        },
+      );
+      // 2 GPUs × 3 h, 1 h, and the 2 h that crashed.
+      expect(recap.computeHours, closeTo(9, 1e-9));
+      expect(recap.cost, closeTo(36, 1e-9), reason: r'H100s at $4 an hour');
+      expect(recap.started, 3);
+      expect(recap.crashed, 1);
+      expect(recap.lostHours, closeTo(2, 1e-9));
+      expect(recap.lostMostly!.id, 'crash');
+      expect(recap.biggest!.project, 'a');
+      expect(recap.biggest!.share, closeTo(6 / 9, 1e-9));
+      // b has nothing before the week to beat.
+      expect(recap.newBest!.run.id, 'a-week');
+      expect(recap.newBest!.gain, closeTo(0.2, 1e-9));
+    });
+
+    test('a week with nothing in it', () {
+      final recap = Recap.of(
+        [run('old', ago: const Duration(days: 30))],
+        from: monday,
+        until: DateTime(2026, 12, 14),
+        now: now,
+      );
+      expect(recap.isEmpty, isTrue);
+      expect(recap.newBest, isNull);
+    });
   });
 
   test('formatHours', () {
@@ -255,15 +422,30 @@ void main() {
       expect(find.text('90 days'), findsOneWidget);
       expect(find.text('Compute'), findsAtLeastNWidgets(2), reason: 'the total and the tab');
       expect(find.text('Calendar'), findsOneWidget);
+      // The lab clock comes before the boards, which are closed.
+      await tester.scrollUntilVisible(find.text('Lab clock'), 300, scrollable: visibleList());
+      expect(find.textContaining('of the runs that ended crashed'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('Progress for the compute'),
+        find.text('How you got here'),
         300,
         scrollable: visibleList(),
       );
+      expect(find.textContaining('most: neural-operators'), findsOneWidget);
+      expect(find.textContaining('with two runs or more'), findsOneWidget);
+      expect(find.byType(RunTreeBoard), findsNothing);
+      await tester.tap(find.text('How you got here'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RunTreeBoard), findsOneWidget);
+
+      await tester.tap(find.text('Compute by project'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('compute-h'), findsWidgets);
 
       // Scrolled to the top of the list, clear of the sections bar.
-      final row = find.text('neural-operators').first;
+      final row = find.descendant(
+        of: find.byType(FoldingCard).first,
+        matching: find.text('neural-operators'),
+      );
       await tester.ensureVisible(row);
       await tester.pumpAndSettle();
       expect(find.text('Compute by project'), findsOneWidget);
@@ -347,6 +529,9 @@ void main() {
       expect(find.text('alpha'), findsOneWidget);
       expect(find.text('queued-job'), findsNothing, reason: 'it has not started');
       expect(find.bySemanticsLabel('December 9, today: 2 runs'), findsOneWidget);
+      // The month's recap, closed.
+      expect(find.text('Your month'), findsOneWidget);
+      expect(find.textContaining('3 runs started'), findsOneWidget);
 
       await tester.tap(find.text('2').first);
       await tester.pump();
@@ -366,10 +551,21 @@ void main() {
       expect(find.text('Wednesday, Dec 9 · 2 runs'), findsOneWidget);
       expect(find.text('alpha'), findsOneWidget);
       expect(find.text('gamma'), findsNothing);
+      // The week's recap under its squares, closed until tapped.
+      expect(find.text('Your week'), findsOneWidget);
+      expect(find.textContaining('2.0 compute-h'), findsOneWidget);
+      expect(find.text('Biggest spender'), findsNothing);
+      await tester.tap(find.text('Your week'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dec 7 – 13, 2026'), findsNWidgets(2), reason: 'the title and the recap');
+      expect(find.textContaining('2.0 compute-h ·'), findsNothing, reason: 'not repeated');
+      expect(find.bySemanticsLabel('2 compute hours'), findsOneWidget);
+      expect(find.text('Biggest spender'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Previous week'));
       await tester.pump();
-      expect(find.text('Nov 30 – Dec 6, 2026'), findsOneWidget);
+      // The recap stays open from week to week.
+      expect(find.text('Nov 30 – Dec 6, 2026'), findsNWidgets(2));
       expect(find.text('Tap a day to see its runs.'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('December 2: 1 run'));
       await tester.pump();
@@ -378,7 +574,7 @@ void main() {
 
       await tester.tap(find.text('Today'));
       await tester.pump();
-      expect(find.text('Dec 7 – 13, 2026'), findsOneWidget);
+      expect(find.text('Dec 7 – 13, 2026'), findsNWidgets(2));
     });
 
     testWidgets('year: one heatmap; a tapped day lists its runs', (tester) async {

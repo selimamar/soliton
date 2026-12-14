@@ -8,17 +8,19 @@ import '../../app/routes.dart';
 import '../../app/theme.dart';
 import '../../data/board_providers.dart';
 import '../../data/providers.dart';
-import '../../models/metric_series.dart';
 import '../../models/run.dart';
 import '../../shared/clock.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/async_value_view.dart';
+import '../../shared/widgets/fold_open.dart';
 import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/spaced_list_view.dart';
 import '../../shared/widgets/stat_tile.dart';
 import 'overview_charts.dart';
+import 'lab_clock.dart';
 import 'overview_data.dart';
 import 'run_calendar.dart';
+import 'run_tree.dart';
 
 /// The period the Overview shows; kept while the app runs.
 final overviewPeriodProvider = NotifierProvider<OverviewPeriodSetting, OverviewPeriod>(
@@ -33,8 +35,9 @@ class OverviewPeriodSetting extends Notifier<OverviewPeriod> {
 }
 
 /// All your work at once: how much ran over a period (runs, compute hours,
-/// cost, crashes), on which days, how much compute each project took, and
-/// how each project's best result moved as that compute was spent.
+/// cost, crashes), on which days (with a recap of each week or month), at
+/// what hours runs start and crash, and, tapped open, how much compute each
+/// project took and how its runs grew from one another.
 /// Training runs and simulations alike, from every server shown.
 class OverviewScreen extends ConsumerWidget {
   const OverviewScreen({super.key});
@@ -50,12 +53,13 @@ class OverviewScreen extends ConsumerWidget {
         keepDataWhileReloading: true,
         onRetry: () => ref.invalidate(allRunsProvider),
         data: (all) {
+          // Both optional: the Overview works without them.
+          final metrics = ref.watch(latestMetricsProvider(names)).value ?? const {};
           final overview = Overview.of(
             all,
             period: period,
             now: ref.watch(clockProvider),
-            // Both optional: the Overview works without them.
-            metrics: ref.watch(latestMetricsProvider(names)).value ?? const {},
+            metrics: metrics,
             cards: [for (final c in ref.watch(boardProvider).value?.cards ?? const []) c.card],
           );
           void open(Run run) =>
@@ -81,15 +85,22 @@ class OverviewScreen extends ConsumerWidget {
                 SectionCard(
                   title: 'Calendar',
                   trailing: const ActivityLegend(),
-                  child: RunCalendar(runs: all, now: overview.to, onOpen: open),
+                  child: RunCalendar(runs: all, now: overview.to, metrics: metrics, onOpen: open),
                 ),
                 SectionCard(
+                  title: 'Lab clock',
+                  child: LabClockView(clock: LabClock.of(overview.runs)),
+                ),
+                // Long lists: closed until tapped.
+                FoldingCard(
                   title: 'Compute by project',
+                  summary: _computeSummary(overview.projects),
                   child: _ComputeBoard(overview.projects, onOpen: open),
                 ),
-                SectionCard(
-                  title: 'Progress for the compute',
-                  child: _ProgressBoard(overview.projects, onOpen: open),
+                FoldingCard(
+                  title: 'How you got here',
+                  summary: _treeSummary(overview.projects),
+                  child: RunTreeBoard(projects: overview.projects, metrics: metrics, onOpen: open),
                 ),
               ],
             ],
@@ -130,6 +141,22 @@ class _Totals extends StatelessWidget {
       ),
     );
   }
+}
+
+/// "10 projects · most: neural-operators, 44 compute-h".
+String _computeSummary(List<ProjectOverview> projects) {
+  final top = projects.first;
+  return '${_plural(projects.length, 'project')} · most: ${top.label}, ${formatHours(top.compute)}';
+}
+
+/// "6 projects with two runs or more".
+String _treeSummary(List<ProjectOverview> projects) {
+  final n = projects.where((p) => p.runs.length >= 2).length;
+  return switch (n) {
+    0 => 'No project has two runs yet',
+    1 => '1 project with two runs or more',
+    _ => '$n projects with two runs or more',
+  };
 }
 
 /// What a tap on a project opens: its best run, or its newest.
@@ -287,128 +314,6 @@ String _computeDetails(ProjectOverview p) {
       '${formatHours(p.cpuHours)} on CPUs',
     if (p.board case final board?) 'board: $board',
   ].join(' · ');
-}
-
-/// "Progress for the compute": each project's best result against the
-/// compute its runs took, one after another in the order they started, and
-/// how much went into runs after the best one.
-/// Projects whose runs logged no loss are named at the end.
-class _ProgressBoard extends StatelessWidget {
-  const _ProgressBoard(this.projects, {required this.onOpen});
-
-  final List<ProjectOverview> projects;
-  final void Function(Run run) onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final judged = [
-      for (final p in projects)
-        if (p.best != null) p,
-    ];
-    final others = [
-      for (final p in projects)
-        if (p.best == null) p.label,
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (judged.isNotEmpty) ...[
-          const Padding(padding: EdgeInsets.only(bottom: 4), child: ProgressLegend()),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text('Across: compute hours, run after run', style: muted),
-          ),
-        ],
-        for (final p in judged) _ProgressRow(p, onOpen: onOpen),
-        if (others.isNotEmpty)
-          Container(
-            padding: EdgeInsets.only(top: judged.isEmpty ? 0 : 9),
-            decoration: judged.isEmpty
-                ? null
-                : BoxDecoration(
-                    border: Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
-                  ),
-            child: Text(
-              judged.isEmpty
-                  ? 'No project has logged ${progressMetrics.join(', ')} in this period.'
-                  : '${others.join(', ')}: no ${progressMetrics.join(', ')} logged',
-              style: muted,
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _ProgressRow extends StatelessWidget {
-  const _ProgressRow(this.project, {required this.onOpen});
-
-  final ProjectOverview project;
-  final void Function(Run run) onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final p = project;
-    final best = p.best!;
-    final value = p.metric == MetricKeys.relL2
-        ? formatRelativeError(best.value)
-        : formatMetric(best.value);
-    final steps = p.progress.length;
-    // Under 2% of the compute since the best run: it's the latest.
-    final status = p.sinceBest > p.compute * 0.02
-        ? '${formatHours(p.sinceBest)} since without a gain'
-        : best.run.status == RunStatus.live
-        ? 'still improving'
-        : 'best is the latest run';
-    return _BoardRow(
-      project: p,
-      onOpen: onOpen,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _titleLine(
-            context,
-            p,
-            Text(
-              value,
-              semanticsLabel: 'best ${p.metric} $value',
-              style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                fontFeatures: AppText.tabular,
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  steps > 1 ? 'best ${p.metric} · $steps steps' : 'best ${p.metric}',
-                  style: muted,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(status, style: muted),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ProgressChart(project: p),
-          const SizedBox(height: 3),
-          Row(
-            children: [
-              Expanded(child: Text('0', style: muted)),
-              Text(formatHours(p.compute), style: muted),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _Message extends StatelessWidget {

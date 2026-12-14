@@ -290,18 +290,27 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
   seven squares, a month as a grid of them, or a year as one heatmap (a
   column per week), each day darker the more runs started. Tap a day to
   list its runs; the arrows page back and forth and Today comes back.
-  Then two boards, a row per project, the projects that took the most
-  compute first. **Compute by project** shows each one's compute hours as a
+  Under a week, **Your week** (under a month, **Your month**) gives its
+  compute hours on one line; tap it open for the run that set a
+  project's best new result, the project that took the most compute,
+  and what crashes cost, and the share button saves it as a picture.
+  The **Lab clock** is a 24-hour dial: a bar per hour as long as the runs
+  you started then, red for the ones that crashed, the share that
+  crashed in the middle, and the hours whose runs crash unusually often
+  shaded; tap an hour for its numbers. The last two cards show one line
+  each until you tap them open.
+  **Compute by project**, a row per project with the most compute first,
+  shows each one's compute hours as a
   bar (finished grey, live green, crashed red: compute that came to
   nothing), with the rough cost (GPU and CPU jobs each at their price),
   its runs, how much ran on CPUs and where it stands on the
-  board. **Progress for the compute** shows its best result against the
-  compute hours its runs took, run after run in the order they started: a red
-  line that steps down at each run that beat every earlier one, then dots
-  for the compute of the runs since that didn't. A line that keeps stepping down to the right edge means more
-  compute is still paying off; a long dotted tail, a plateau. Tap a
-  project to open its best run. Give runs that belong together the same
-  `project` and they share a row.
+  board. **How you got here** draws a project's runs as a family tree
+  (pick the project with the chips): each run hangs under the earlier
+  run with the closest settings, with what changed under its name
+  ("Width 32 → 64"); a filled dot beat its parent, a hollow one didn't,
+  a red one crashed, and the ringed one is the best. Tap a project or a
+  run to open it. Give runs that belong
+  together the same `project` and they share a row and a tree.
 - **The farm**: the egg button on the runs list shows the runs as a farm,
   finished runs as animals as big as their models, live runs as eggs that
   hatch when they finish. Pick an animal for each model family (a moose for

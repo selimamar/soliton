@@ -213,20 +213,35 @@ step training was at (not against time).
   The calendar isn't limited to the period: it shows every run on the
   local day it started, with darker days relative to the busiest day in
   view (the week, month or year); weeks start on Monday.
+  A week's or a month's recap counts the part of each run inside it (to
+  now for the current one), runs started in it, and runs that crashed in
+  it with the compute hours they took there ("lost to crashes"). Its new
+  best is the project whose lowest `val/rel_l2` (else `val/loss`, else
+  `train/loss`) from runs started in it beat its runs started before by
+  the largest share; a project with nothing before has nothing to beat.
   A project's compute is its compute hours in the period (GPU and CPU
   jobs together; runs going at once add up), split by how each run stands
   now (finished, live, crashed); bars are drawn against the project with
   the most. "On CPUs" says all of it ran without GPUs, "9.0 compute-h on
   CPUs" how much did.
   Its best result is the lowest `val/rel_l2` its runs logged, or
-  `val/loss` if none logged that, or `train/loss`; its best-so-far line
-  takes the runs one after another in the order they started and steps
-  down at each run that beat every earlier one, placed across at the
-  compute hours of all the runs up to and including it (a live run's so far), on
-  its own scale (logarithmic when every value is positive). "Since
-  without a gain" is the compute of the runs started after the best one;
-  under 2% of the total reads "still improving" while the best run is
-  live, else "best is the latest run". The board
+  `val/loss` if none logged that, or `train/loss`.
+  The family tree is a guess from the settings, since runs don't record
+  which run they came from: each run hangs under the earlier run (in the
+  period, same project) whose hyperparameters differ in the fewest
+  settings (a setting only one has counts), the latest of equals; if
+  more than half the settings differ from every earlier run, it starts a
+  tree of its own ("new setup"). A run is better than its parent when its
+  best result is lower; the percentage is against the parent's. A run's
+  only child continues its line; several children each fork one column
+  right (six columns at most).
+  The lab clock counts runs by the local hour they started; its middle
+  is the share of ended runs (finished or crashed, not live) that
+  crashed. Crash-prone hours are the 2 to 6 hours in a row, starting and
+  ending on hours with ended runs, whose crash rate is the highest
+  compared with the rest's, shown only with at least 3 ended runs inside
+  and outside, 2 crashes inside, and twice the rest's rate (or the rest
+  never crashed); "5×" is whole from 3× up, one decimal below. The board
   column shows the furthest along column with cards ("2 running", "1 to
   do", "3 ideas"), or "Done" when every card is done.
 - **Storage**: each run's size is an estimate (about 100 bytes per curve

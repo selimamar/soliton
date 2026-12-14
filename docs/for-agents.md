@@ -25,7 +25,9 @@ the computation + soliton logger  ──HTTP──►  soliton-server  ◄──
 - **The app** (phone, tablet, Mac, web) shows them live. Its sections:
   **Runs** (training), **Compute** (simulations), **Data** (datasets),
   **Board** (to-do cards) and **Overview** (all of it over a period: a
-  calendar, and each `project`'s compute and progress). It reads only
+  calendar with weekly and monthly recaps, each `project`'s compute, its runs as a
+  family tree by settings, and a clock of when runs start and crash). It
+  reads only
   what the server has: nothing appears unless the computation reports
   through the logger.
 

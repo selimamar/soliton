@@ -179,7 +179,6 @@ class ProjectOverview {
     this.cost,
     this.metric,
     this.best,
-    this.progress = const [],
     this.board,
   });
 
@@ -209,20 +208,12 @@ class ProjectOverview {
         .where((m) => runs.any((r) => _lowest(metrics[r.id]?[m]) != null))
         .firstOrNull;
 
-    // Best so far, run by run in the order they started: each new best at
-    // the compute hours of every run up to and including it (live runs so
-    // far).
+    // Its best run: the lowest value of [metric].
     ({double value, Run run})? best;
-    final progress = <ProgressStep>[];
     if (metric != null) {
-      final byStart = [...runs]..sort((a, b) => a.startedAt.compareTo(b.startedAt));
-      var spent = 0.0;
-      for (final r in byStart) {
-        spent += computeHoursOf(r, hoursOf(r, now));
+      for (final r in runs) {
         final value = _lowest(metrics[r.id]?[metric]);
-        if (value == null || (best != null && value >= best.value)) continue;
-        best = (value: value, run: r);
-        progress.add((compute: spent, value: value, run: r));
+        if (value != null && (best == null || value < best.value)) best = (value: value, run: r);
       }
     }
 
@@ -235,7 +226,6 @@ class ProjectOverview {
       cost: cost,
       metric: metric,
       best: best,
-      progress: progress,
       board: boardSummary(cards),
     );
   }
@@ -270,10 +260,6 @@ class ProjectOverview {
   /// Its lowest [metric], and the run that reached it.
   final ({double value, Run run})? best;
 
-  /// Each time a run beat every run started before it, in order: the
-  /// compute hours of all the runs up to and including it, and its value.
-  final List<ProgressStep> progress;
-
   /// Where the project stands on the board, e.g. "2 running"; null without
   /// cards.
   final String? board;
@@ -281,16 +267,9 @@ class ProjectOverview {
   /// All the compute hours it took, GPUs and CPUs.
   double get compute => computeHours.values.fold(0.0, (a, b) => a + b);
 
-  /// Compute spent on runs started after the best one: none if it's the
-  /// latest.
-  double get sinceBest => progress.isEmpty ? 0 : math.max(0, compute - progress.last.compute);
-
   int get live => runs.where((r) => r.status == RunStatus.live).length;
   int get crashed => runs.where((r) => r.status == RunStatus.crashed).length;
 }
-
-/// A new best in a project: the compute hours spent by then and the value.
-typedef ProgressStep = ({double compute, double value, Run run});
 
 double? _lowest(LatestMetric? m) {
   final value = m?.min ?? m?.latest;

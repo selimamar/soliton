@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
 import '../../models/run.dart';
+import '../../models/run_insights.dart';
 import 'overview_charts.dart';
 import 'overview_data.dart';
+import 'recap.dart';
 
 /// How much of the calendar shows at once.
 enum CalendarView {
@@ -64,14 +66,25 @@ DateTime mondayOf(DateTime day) => DateTime(day.year, day.month, day.day - (day.
 /// A calendar of the runs you started: a week as seven squares, a month as
 /// a grid of them, or a year as one heatmap (a column per week, a square
 /// per day). Darker days had more runs start; tap a day to list its runs.
-/// Pages back and forth with the arrows; Today comes back.
+/// Pages back and forth with the arrows; Today comes back. A week and a
+/// month also get their recap ([RecapCard]), closed until tapped.
 class RunCalendar extends StatefulWidget {
-  const RunCalendar({super.key, required this.runs, required this.now, required this.onOpen});
+  const RunCalendar({
+    super.key,
+    required this.runs,
+    required this.now,
+    required this.onOpen,
+    this.metrics = const {},
+  });
 
   /// Every run; queued jobs, which haven't started, are left out.
   final List<Run> runs;
   final DateTime now;
   final void Function(Run run) onOpen;
+
+  /// Each run's latest and lowest value of [progressMetrics], for the
+  /// week's new best.
+  final Map<String, Map<String, LatestMetric>> metrics;
 
   @override
   State<RunCalendar> createState() => _RunCalendarState();
@@ -100,6 +113,30 @@ class _RunCalendarState extends State<RunCalendar> {
     CalendarView.month => '${_monthNames[_anchor.month - 1]} ${_anchor.year}',
     CalendarView.year => '${_anchor.year}',
   };
+
+  /// The recap of the week or month shown, with its heading; null for a
+  /// year.
+  (String, Recap)? _recap() {
+    final monday = mondayOf(_anchor);
+    final (heading, from, until) = switch (_view) {
+      CalendarView.week => (
+        'Your week',
+        monday,
+        DateTime(monday.year, monday.month, monday.day + 7),
+      ),
+      CalendarView.month => (
+        'Your month',
+        DateTime(_anchor.year, _anchor.month),
+        DateTime(_anchor.year, _anchor.month + 1),
+      ),
+      CalendarView.year => (null, null, null),
+    };
+    if (heading == null || from == null || until == null) return null;
+    return (
+      heading,
+      Recap.of(widget.runs, from: from, until: until, now: widget.now, metrics: widget.metrics),
+    );
+  }
 
   /// Whether [day] is in the week, month or year shown.
   bool _inView(DateTime day) => switch (_view) {
@@ -195,6 +232,10 @@ class _RunCalendarState extends State<RunCalendar> {
         },
         const SizedBox(height: 12),
         _DayRuns(day: picked, runs: picked == null ? null : byDay[picked], onOpen: widget.onOpen),
+        if (_recap() case (final heading, final recap)) ...[
+          const SizedBox(height: 16),
+          RecapCard(recap: recap, heading: heading, title: _title, onOpen: widget.onOpen),
+        ],
       ],
     );
   }
@@ -390,42 +431,48 @@ class _DayCell extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
-              child: SizedBox(
-                height: height,
-                child: Stack(
-                  children: [
-                    Positioned(
-                      left: 6,
-                      top: 4,
-                      right: 4,
-                      child: Text(
-                        showMonth
-                            ? '${_short(_monthNames[day.month - 1])} ${day.day}'
-                            : '${day.day}',
-                        maxLines: 1,
-                        overflow: TextOverflow.clip,
-                        style: (tall ? theme.textTheme.titleSmall : theme.textTheme.labelMedium)
-                            ?.copyWith(
-                              color: isToday && !dark ? scheme.primary : ink,
-                              fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
-                              fontFeatures: AppText.tabular,
-                            ),
-                      ),
-                    ),
-                    if (count > 0)
-                      Positioned(
-                        right: 6,
-                        bottom: tall ? 6 : 3,
-                        child: Text(
-                          tall ? _count(count) : '×$count',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: ink,
-                            fontFeatures: AppText.tabular,
+              // On a narrow square (a week on a phone), the day alone and "×8".
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final roomy = constraints.maxWidth >= 72;
+                  return SizedBox(
+                    height: height,
+                    child: Stack(
+                      children: [
+                        Positioned(
+                          left: 6,
+                          top: 4,
+                          right: 4,
+                          child: Text(
+                            showMonth && roomy
+                                ? '${_short(_monthNames[day.month - 1])} ${day.day}'
+                                : '${day.day}',
+                            maxLines: 1,
+                            overflow: TextOverflow.clip,
+                            style: (tall ? theme.textTheme.titleSmall : theme.textTheme.labelMedium)
+                                ?.copyWith(
+                                  color: isToday && !dark ? scheme.primary : ink,
+                                  fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
+                                  fontFeatures: AppText.tabular,
+                                ),
                           ),
                         ),
-                      ),
-                  ],
-                ),
+                        if (count > 0)
+                          Positioned(
+                            right: 6,
+                            bottom: tall ? 6 : 3,
+                            child: Text(
+                              tall && roomy ? _count(count) : '×$count',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: ink,
+                                fontFeatures: AppText.tabular,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ),
