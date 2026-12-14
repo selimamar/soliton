@@ -99,7 +99,11 @@ void main() {
   });
 
   testWidgets('a diverged simulation shows its output too', (tester) async {
-    await openApp(tester, '/compute/burgers-shock-fd', MemorySettingsStore({'showCrashOutput': true}));
+    await openApp(
+      tester,
+      '/compute/burgers-shock-fd',
+      MemorySettingsStore({'showCrashOutput': true}),
+    );
     expect(find.byType(OutputCard), findsOneWidget);
     expect(find.textContaining('sim.log('), findsOneWidget);
   });

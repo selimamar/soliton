@@ -15,8 +15,7 @@ String? explainQueueReason(String reason) => switch (reason) {
   'Priority' =>
     'Other jobs are ahead of it. It starts when its priority (your fairshare, '
         'and how long it has waited) puts it first.',
-  'Resources' =>
-    "It's next in line, waiting for nodes with what it asked for to free up.",
+  'Resources' => "It's next in line, waiting for nodes with what it asked for to free up.",
   'Dependency' => 'Waiting for the jobs it depends on to finish.',
   'DependencyNeverSatisfied' =>
     'A job it depends on failed, so it will never start. Cancel it (scancel).',

@@ -71,7 +71,11 @@ void main() {
         'python3 "train.py"',
         "python3 'unclosed",
       ]) {
-        expect(ReproInfo(command: planted, cwd: '/tmp').rerun, isNull, reason: planted);
+        expect(
+          ReproInfo(command: planted, cwd: '/tmp').rerun,
+          isNull,
+          reason: planted,
+        );
       }
     });
 

@@ -27,7 +27,13 @@ void main() {
         {'name': 'w', 'min': -4.1, 'max': 'NaN'},
       ],
       'previews': [
-        {'name': 'sample 0', 'shape': [2, 2], 'min': -1.0, 'max': 1.0, 'data': 'AAD//wAA//8='},
+        {
+          'name': 'sample 0',
+          'shape': [2, 2],
+          'min': -1.0,
+          'max': 1.0,
+          'data': 'AAD//wAA//8=',
+        },
       ],
       'madeBy': {'id': 'gen', 'name': 'gen', 'status': 'live', 'simulation': true},
       'usedBy': [
@@ -79,16 +85,18 @@ void main() {
       final usedBy = find.text('Used by · 5');
       await tester.scrollUntilVisible(usedBy, 300, scrollable: visibleList());
       expect(find.text('/scratch/users/demo/data/navier-stokes/ns_v1e-3.h5'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('fno-navier-stokes'), 200, scrollable: visibleList());
+      await tester.scrollUntilVisible(
+        find.text('fno-navier-stokes'),
+        200,
+        scrollable: visibleList(),
+      );
       await tester.tap(find.text('fno-navier-stokes'));
       await tester.pumpAndSettle();
       expect(locationOf(tester), '/runs/fno-navier-stokes');
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a run links to its data, and data to the simulation that made it', (
-      tester,
-    ) async {
+    testWidgets('a run links to its data, and data to the simulation that made it', (tester) async {
       await openApp(tester, '/runs/fno-navier-stokes');
       final chip = find.text('ns2d-vorticity-v3');
       await tester.scrollUntilVisible(chip, 200, scrollable: visibleList());

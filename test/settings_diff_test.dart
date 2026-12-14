@@ -25,7 +25,11 @@ void main() {
     tester,
   ) async {
     await openApp(tester, '/compare?runs=fno-ns-m8-w32,fno-ns-m16-w64');
-    await tester.scrollUntilVisible(find.text('Settings that differ'), 200, scrollable: visibleList());
+    await tester.scrollUntilVisible(
+      find.text('Settings that differ'),
+      200,
+      scrollable: visibleList(),
+    );
     expect(find.text('Fourier modes'), findsOneWidget);
     expect(find.text('8 × 8'), findsOneWidget);
     expect(find.text('16 × 16'), findsOneWidget);

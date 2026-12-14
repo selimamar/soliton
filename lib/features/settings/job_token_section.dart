@@ -243,15 +243,20 @@ const secretClipboardTime = Duration(minutes: 1);
 /// asks the user for permission to paste.
 Future<void> copySecret(BuildContext context, String secret) async {
   await Clipboard.setData(ClipboardData(text: secret));
-  final clears = !kIsWeb &&
+  final clears =
+      !kIsWeb &&
       defaultTargetPlatform != TargetPlatform.iOS &&
       defaultTargetPlatform != TargetPlatform.macOS;
   if (context.mounted) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-      content: Text(clears
-          ? 'Copied. It leaves the clipboard in a minute.'
-          : 'Copied. Copy something else once you have pasted it.'),
-    ));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          clears
+              ? 'Copied. It leaves the clipboard in a minute.'
+              : 'Copied. Copy something else once you have pasted it.',
+        ),
+      ),
+    );
   }
   if (!clears) return;
   Future<void>.delayed(secretClipboardTime, () async {
