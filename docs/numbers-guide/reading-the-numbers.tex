@@ -754,4 +754,30 @@ number of parameters. Models up to about 400,000 parameters get the smallest
 animal, models of 400 million or more the biggest, and sizes in between grow
 steadily (on a log scale). Live runs are eggs that hatch when they finish.
 
+\textbf{The Overview section} sums up all your work over 30 or 90 days, or
+since your first run. A \textbf{compute hour} is one GPU for an hour, or an
+hour of a job without GPUs, so CPU simulations count too; the cost prices
+each job by its GPUs or its CPU cores. Under the calendar, each week and
+month has a \textbf{recap}: its compute hours, the project that took the
+most, what crashed runs cost, and its \textbf{new best}, the project whose
+best result (the lowest \code{val/rel\_l2}, else \code{val/loss}, else
+\code{train/loss}) from runs started in it beat everything it had before by
+the largest share.
+
+The \textbf{lab clock} is a 24-hour dial: each hour's bar is as long as the
+runs you started then, red for those that crashed, with the share of ended
+runs that crashed in the middle. When 2 to 6 hours in a row crash at least
+twice as often as the rest (with enough runs to tell: 3 ended on each side,
+2 crashes inside), they are shaded. If they are, look at what those runs
+share: launched in a hurry before leaving, at a busy time on the cluster,
+or by a script that runs unattended.
+
+\textbf{How you got here} draws a project's runs as a family tree. Runs
+don't record where they came from, so each one hangs under the earlier run
+whose settings differ in the fewest places; one with more than half its
+settings different starts a tree of its own. Under each run is what
+changed (“Width 32 → 64”), and its dot says whether it beat its parent. A
+change that keeps coming back hollow is one to stop trying; keep the same
+setting names across a project's runs so the tree can tell what changed.
+
 \end{document}

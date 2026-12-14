@@ -357,4 +357,20 @@ the latest field and picture. \q{Farm} Animals grow with the model's
 parameter count, on a log scale: smallest up to 400 thousand, biggest from
 400 million.
 
+\q{The Overview section} A run counts in the period if it was going in it.
+A compute hour is one GPU for an hour, or an hour of a job without GPUs:
+each run's hours in the period $\times$ its GPUs (or $\times 1$); cost is
+those hours $\times$ its price per hour. \q{Recaps} A week's or a month's
+new best is the project whose lowest \code{val/rel\_l2} (else
+\code{val/loss}, \code{train/loss}) from runs started in it beat its
+earlier runs by the largest share; lost to crashes is the compute hours of
+the runs that crashed in it. \q{Lab clock} Runs by the local hour they
+started; the middle is the share of ended runs that crashed. Crash-prone
+hours (2 to 6 in a row) are shaded when their crash rate is at least twice
+the rest's, with 3 or more ended runs on each side and 2 or more crashes
+inside. \q{Family tree} Each run hangs under the earlier run of its project
+whose settings differ in the fewest places (more than half different: a
+tree of its own); it is better than its parent when its best result is
+lower.
+
 \end{document}
