@@ -99,6 +99,36 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      # Gradle downloads the NDK Flutter asks for (about 700 MB) when the
+      # runner doesn't have it, in one try: a download that breaks halfway
+      # ("Error reading Zip content") fails the build and stops the release.
+      # Install it here first, retrying, with the version from Flutter itself.
+      - if: steps.key.outputs.present == 'true'
+        name: Install the NDK
+        run: |
+          ndk=$(sed -n 's/.*val ndkVersion: String = "\([0-9.]*\)".*/\1/p' \
+            "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")
+          if [ -z "$ndk" ]; then
+            echo "::warning::Couldn't read Flutter's NDK version: Gradle will download it."
+            exit 0
+          fi
+          if [ -f "$ANDROID_HOME/ndk/$ndk/source.properties" ]; then
+            echo "NDK $ndk is already installed."
+            exit 0
+          fi
+          for attempt in 1 2 3 4; do
+            if "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" > sdkmanager.log 2>&1 \
+               && [ -f "$ANDROID_HOME/ndk/$ndk/source.properties" ]; then
+              echo "Installed NDK $ndk (try $attempt)."
+              exit 0
+            fi
+            tail -5 sdkmanager.log
+            echo "::warning::Installing NDK $ndk failed (try $attempt of 4)."
+            rm -rf "$ANDROID_HOME/ndk/$ndk"
+            sleep $((attempt * 20))
+          done
+          echo "::error::Couldn't install NDK $ndk after 4 tries."
+          exit 1
       - if: steps.key.outputs.present == 'true'
         name: Build the APK
         env:

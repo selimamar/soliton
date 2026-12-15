@@ -135,8 +135,13 @@ the Apple Developer Program first. See
    Settings shows; `test/app_version_test.dart` fails until they agree).
 2. Commit, then tag and push, e.g. `git tag v0.3.1 && git push origin main v0.3.1`.
 3. The workflow builds the Mac zip and the APK, publishes the release and
-   updates the cask. If the Android build fails (a wrong secret), no release is published: fix the secret, delete the tag
-   (`git push origin :v0.3.1 && git tag -d v0.3.1`) and push it again.
+   updates the cask. It installs the NDK itself before the Android build
+   and retries if the download breaks. If a job fails anyway, no release is
+   published. For a passing reason (a network hiccup on GitHub's side) or a
+   wrong secret (fix it first: a re-run reads the secrets afresh), open the
+   run and choose **Re-run jobs → Re-run failed jobs**, and the release
+   publishes with no new tag. Only a fix in the code needs the tag moved:
+   `git push origin :v0.3.1 && git tag -d v0.3.1`, then tag and push again.
 
 ## 5. The Python packages on PyPI
 
