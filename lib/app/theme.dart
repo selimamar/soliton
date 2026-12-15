@@ -111,7 +111,7 @@ abstract final class AppTheme {
         outline: Color(0xFF8A929C),
         hairline: Color(0xFFCFD4DA),
       ),
-      // Slate, like the app icon's background.
+      // Slate and crimson, like the app icon's hill and disc.
       dark: _Palette(
         accent: Color(0xFFE4566A),
         alert: Color(0xFFE4566A),
