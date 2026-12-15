@@ -308,9 +308,10 @@ and choose what to watch in a program's output. The full API is in
 - Log scalars a few times per second at most, fields every few hundred
   steps. In fast GPU loops log every 10–50 steps (logging a GPU tensor waits
   for the GPU).
-- Short, descriptive names (`model-data-variant`); `project` for what it is
-  about (runs group by it); `tags` for what makes this run different;
-  `notes` for why it exists.
+- Names start with the project, then the main thing being tested and its
+  value (`ns2d-gelu`, `ns2d-depth8`); `project` for the study (runs group
+  by it, so spell it the same every time); `notes` for the problem (which
+  PDE or system) and what the run tests; `tags` for what makes it special.
 - Check with a short run before the real one, after `soliton doctor`.
 - Before launching a variant, `similar_runs` (or `POST /api/similar`) shows
   whether it, or nearly, was tried already.

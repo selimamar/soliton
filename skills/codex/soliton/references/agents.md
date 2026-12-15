@@ -23,7 +23,11 @@ it is connected.
   the user's, signed; nothing is deleted. A follow-up goes on a new card
   (`add_card`).
 - **What you found about a run**: `add_run_note` (shown under the user's
-  own note, with your name).
+  own note, with your name). Write it to stand alone: the problem (which
+  PDE or system), what you checked or tested, and what you found, e.g.
+  "2D Navier-Stokes, Re 1000: 64 modes vs 32 at equal budget; validation
+  error 18% lower, no instability." The same for a card's `note` when you
+  move it to done.
 - **An idea for the next run**: `suggest_run` with the parent run, the
   settings to change and why. It appears in the app's family tree until
   the user sends it to an agent (a board card) or dismisses it; it

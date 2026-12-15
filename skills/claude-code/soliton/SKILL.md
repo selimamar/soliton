@@ -34,6 +34,18 @@ them when something here isn't enough.
   `SOLITON_TOKEN` or a job script. Runs you launch still send with the job
   environment's token; your badge comes from detecting you, not from a
   token.
+- **Name and describe every run so it can be found later.** The name is its
+  title in the app: the project first (or a short form of it, the same every
+  time), then the main thing being tested and its value, such as `ns2d-gelu`
+  against `ns2d-relu`, `ns2d-depth8`, `ns2d-modes64`, `kh-re1e4`. Never
+  `test`, `run1` or a date alone; in a sweep, each name ends with the value
+  that varies. `project` is the study it belongs to, spelled the same every
+  time, so related runs share a row and a family tree. `notes` says, in a
+  sentence or two, the problem (for a neural operator, the PDE it learns and
+  its setting; for a solver, the system and case) and the main thing being
+  tested: "2D incompressible Navier-Stokes, Re 1000: does 64 Fourier modes
+  beat 32 at the same budget?". `tags` mark what makes it special
+  (`baseline`, `final`). The same goes for `soliton sbatch --name`.
 - **No secrets on the command line or in job scripts.** The logger records
   both (and the git commit) so the user can rerun the run from the app; it
   hides values named like a token, password, secret or key, but keep secrets
@@ -74,13 +86,14 @@ settings changed.
 import soliton
 
 with soliton.init(
-    "fno-ns-64modes",                       # short: model-data-variant
-    project="navier-stokes",                # what the model does; runs group by it
+    "ns2d-modes64",                         # the project, then what this run tests
+    project="ns2d",                         # the study; runs group by it
     config={"Optimizer": "AdamW", "Learning rate": 3e-4, "Batch size": 32, "Modes": 64},
     train_samples=train_set, val_samples=val_set,   # a number, a dataset or a DataLoader
     loss=criterion,                         # module, function or string
     total_steps=epochs * len(loader), total_epochs=epochs,   # progress and time left
-    tags=["baseline"], notes="Why this run exists, in a sentence.",
+    tags=["baseline"],
+    notes="2D incompressible Navier-Stokes, Re 1000: does 64 Fourier modes beat 32 at the same budget?",
 ) as run:
     run.watch(model, every=100)             # PyTorch: layer statistics, network diagram, model family
     # Or run.describe_model(model): the model and its parameter count only, no hooks.
@@ -146,7 +159,7 @@ with soliton.init(
 
 ```python
 sim = soliton.simulate(
-    "kh-2048-re1e4", project="turbulence", t_end=10.0,     # or max_iterations= for a steady solve
+    "kh-re1e4", project="kh", t_end=10.0,     # or max_iterations= for a steady solve
     setup={"equation": "Incompressible Navier-Stokes", "method": "Fourier spectral",
            "grid": "2048 x 2048", "Re": 1e4},
     monitor="enstrophy", cfl_limit=1.0)
@@ -477,7 +490,11 @@ or screenshots:
   signed; nothing is deleted. A follow-up you find goes on a new card
   (`add_card`) rather than into the reply alone.
 - **What you found about a run** goes on it: `add_run_note` (shown under
-  the user's own note, with your name).
+  the user's own note, with your name). Write it to stand alone: the
+  problem (which PDE or system), what you checked or tested, and what you
+  found, e.g. "2D Navier-Stokes, Re 1000: 64 modes vs 32 at equal budget;
+  validation error 18% lower, no instability."
+  The same for a card's `note` when you move it to done.
 - **An idea for the next run**: `suggest_run` with the parent run, the
   settings to change and why. It appears in the app's family tree until the
   user sends it to an agent (a board card) or dismisses it; it launches

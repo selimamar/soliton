@@ -67,10 +67,20 @@ computes.
    the app's Overview draws the runs as a family tree by which settings
    changed.
 
-2. **Add the monitoring.** Short, descriptive names (`model-data-variant`);
-   `project` for what it's about; `tags` for what makes this run different;
-   `notes` for why it exists. Give the total (`total_steps`, `t_end`) when
-   known, so the app shows progress and time left.
+2. **Add the monitoring.** Name and describe every run so it can be found
+   later. The name is its title in the app: the project first (or a short
+   form of it, the same every time), then the main thing being tested and
+   its value, such as `ns2d-gelu` against `ns2d-relu`, `ns2d-depth8`,
+   `ns2d-modes64`, `kh-re1e4`. Never `test`, `run1` or a date alone; in a
+   sweep, each name ends with the value that varies (the same for `soliton
+   sbatch --name`). `project` is the study it belongs to, spelled the same
+   every time, so related runs share a row and a family tree; `notes` says,
+   in a sentence or two, the problem (for a neural operator, the PDE it
+   learns and its setting; for a solver, the system and case) and the main
+   thing being tested ("2D incompressible Navier-Stokes, Re 1000: does 64
+   Fourier modes beat 32 at the same budget?"); `tags` mark what makes it
+   special (`baseline`, `final`). Give the total (`total_steps`, `t_end`)
+   when known, so the app shows progress and time left.
    Give each logged quantity a human-readable name that says what it
    measures, with units when they apply, such as "Validation velocity RMSE
    (m/s)" (the name is its title in the app). Keep the names the app knows

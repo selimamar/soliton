@@ -8,13 +8,14 @@ Code to add for each kind of Python computation. Read the part you need.
 import soliton
 
 with soliton.init(
-    "fno-ns-64modes",                       # short: model-data-variant
-    project="navier-stokes",                # what the model does; runs group by it
+    "ns2d-modes64",                         # the project, then what this run tests
+    project="ns2d",                         # the study; runs group by it
     config={"Optimizer": "AdamW", "Learning rate": 3e-4, "Batch size": 32, "Modes": 64},
     train_samples=train_set, val_samples=val_set,   # a number, a dataset or a DataLoader
     loss=criterion,                         # module, function or string
     total_steps=epochs * len(loader), total_epochs=epochs,   # progress and time left
-    tags=["baseline"], notes="Why this run exists, in a sentence.",
+    tags=["baseline"],
+    notes="2D incompressible Navier-Stokes, Re 1000: does 64 Fourier modes beat 32 at the same budget?",
 ) as run:
     run.watch(model, every=100)             # PyTorch: layer statistics, network diagram
     # Or run.describe_model(model): the model and its parameter count only, no hooks.
@@ -75,7 +76,7 @@ with soliton.init(
 
 ```python
 sim = soliton.simulate(
-    "kh-2048-re1e4", project="turbulence", t_end=10.0,     # or max_iterations= for a steady solve
+    "kh-re1e4", project="kh", t_end=10.0,     # or max_iterations= for a steady solve
     setup={"equation": "Incompressible Navier-Stokes", "method": "Fourier spectral",
            "grid": "2048 x 2048", "Re": 1e4},
     monitor="enstrophy", cfl_limit=1.0)
