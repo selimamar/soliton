@@ -33,7 +33,7 @@ The plan in short:
 
 ## 2. Android: an APK on GitHub Releases
 
-- [ ] Create a release signing key, once, and **back it up**. Android only
+- [x] Create a release signing key, once, and **back it up**. Android only
       installs an update signed with the same key as the version already on
       the phone, so losing the key means people have to uninstall and lose
       their settings to get updates:
@@ -41,6 +41,13 @@ The plan in short:
       ```bash
       keytool -genkey -v -keystore ~/soliton-release.jks -keyalg RSA -keysize 4096 -validity 10000 -alias soliton
       ```
+
+      Without a Java of its own, a Mac's `/usr/bin/keytool` only says
+      there is no Java runtime: use Android Studio's, at
+      `"/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/keytool"`.
+      A key made this way has one password for the keystore and the key.
+      The key in use since 0.4.4 has the certificate fingerprint (SHA-256)
+      `AB:9C:E7:CF:C0:34:2B:8A:BC:90:E8:ED:26:E1:48:B1:8C:44:7A:75:C3:B4:B8:FA:DA:1C:68:76:A1:46:28:6D`.
 
 - [x] The release build uses that key when it can find it
       (`android/app/build.gradle.kts`), and Flutter's debug key otherwise.
@@ -56,13 +63,13 @@ The plan in short:
 
       `cd android && ./gradlew :app:signingReport` shows which key the
       `release` variant uses.
-- [ ] Build `Soliton-x.y.z.apk` and attach it to the release: either by
-      hand (`flutter build apk --release`, then
-      `build/app/outputs/flutter-apk/app-release.apk`), or by the release
-      workflow, once the key and its passwords are repository secrets
-      (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
-      `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; see
-      `.github/workflows/release.yml`).
+- [x] Build `Soliton-x.y.z.apk` and attach it to the release. The release
+      workflow does this from 0.4.4 on: the key and its passwords are
+      repository secrets (`ANDROID_KEYSTORE_BASE64`,
+      `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+      `ANDROID_KEY_PASSWORD`; see `.github/workflows/release.yml`). By hand
+      it's `flutter build apk --release`, then
+      `build/app/outputs/flutter-apk/app-release.apk`.
 
 People install it by downloading the APK on their phone and allowing
 "install unknown apps" for their browser or file manager once. A newer APK
@@ -122,13 +129,14 @@ the Apple Developer Program first. See
 
 ## 4. Every release after the first
 
-1. Raise `version` in `pubspec.yaml` (`0.4.3+10` now: the part after `+` is
+1. Raise `version` in `pubspec.yaml` (`0.4.4+11` now: the part after `+` is
    the build number, which must go up for Android to accept the update),
    and `appVersion` in `lib/app/constants.dart` to match (the version
    Settings shows; `test/app_version_test.dart` fails until they agree).
 2. Commit, then tag and push, e.g. `git tag v0.3.1 && git push origin main v0.3.1`.
-3. The workflow builds the Mac zip, publishes the release and updates the
-   cask. Attach the APK, unless the workflow builds it too.
+3. The workflow builds the Mac zip and the APK, publishes the release and
+   updates the cask. If the Android build fails (a wrong secret), no release is published: fix the secret, delete the tag
+   (`git push origin :v0.3.1 && git tag -d v0.3.1`) and push it again.
 
 ## 5. The Python packages on PyPI
 
