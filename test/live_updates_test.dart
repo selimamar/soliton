@@ -16,9 +16,13 @@ class CountingRepository extends MockRunRepository {
 
   var runsFetched = 0;
 
+  /// How long the runs list takes to arrive (a large server answers slowly).
+  var listDelay = Duration.zero;
+
   @override
-  Future<List<Run>> fetchRuns() {
+  Future<List<Run>> fetchRuns() async {
     runsFetched++;
+    await Future<void>.delayed(listDelay);
     return super.fetchRuns();
   }
 }
@@ -112,6 +116,46 @@ void main() {
     await tester.pump(LiveUpdates.refreshDelay);
     await tester.pump();
     expect(repository.runsFetched, 2);
+    await done(tester);
+  });
+
+  testWidgets('the list reloads at most once per interval', (tester) async {
+    loggedIn();
+    await tester.pump();
+    final socket = sockets.opened.single..push({'type': 'ready'});
+    await tester.pump();
+    socket.push(change('resnet50-cifar', 'updated'));
+    await tester.pump(LiveUpdates.refreshDelay);
+    await tester.pump();
+    expect(repository.runsFetched, 2);
+
+    socket.push(change('resnet50-cifar', 'updated'));
+    await tester.pump(LiveUpdates.refreshDelay);
+    await tester.pump();
+    expect(repository.runsFetched, 2, reason: 'too soon after the last reload');
+    await tester.pump(LiveUpdates.listInterval);
+    await tester.pump();
+    expect(repository.runsFetched, 3, reason: 'the change is not lost');
+    await done(tester);
+  });
+
+  testWidgets('a slow list still arrives while runs keep changing', (tester) async {
+    repository.listDelay = const Duration(seconds: 10);
+    final container = loggedIn();
+    await tester.pump();
+    final socket = sockets.opened.single..push({'type': 'ready'});
+    for (var second = 0; second < 15; second++) {
+      socket.push(change('resnet50-cifar', 'updated'));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(
+      container.read(runsProvider).hasValue,
+      isTrue,
+      reason: 'changes must not restart a load that has not finished',
+    );
+    expect(repository.runsFetched, 2, reason: 'one load, then one reload after it');
+    repository.listDelay = Duration.zero;
+    await tester.pump(const Duration(seconds: 30)); // Lets the loads still on the way end.
     await done(tester);
   });
 

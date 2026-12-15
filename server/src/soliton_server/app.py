@@ -22,6 +22,7 @@ from typing import Annotated, Literal, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 
@@ -135,6 +136,17 @@ class AuthFailures:
                     self._failures.pop(next(iter(self._failures)))
                 self._failures[address] = times
             times.append(now)
+
+
+class Compress(GZipMiddleware):
+    """Gzip for answers the client accepts compressed, except backup
+    downloads: a database file streams as it is, with its length."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope["path"] == "/api/storage/backup":
+            await self.app(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
 
 
 class BodyLimit:
@@ -261,6 +273,9 @@ def create_app(
     )
 
     app.add_middleware(BodyLimit, max_bytes=settings.max_body_bytes)
+    # Compressed answers for clients that accept them (the app, browsers):
+    # the runs list is several MB of JSON, a tenth of that compressed.
+    app.add_middleware(Compress, minimum_size=1024, compresslevel=6)
 
     failures = AuthFailures()
 

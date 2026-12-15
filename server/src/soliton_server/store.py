@@ -674,7 +674,9 @@ class Store:
             query = select(RunRow).order_by(RunRow.started_at.desc())
             if status is not None:
                 query = query.where(RunRow.status == status)
-            return [self._run_json(session, row) for row in session.scalars(query).all()]
+            # Without network diagrams: the list is every run, so it would be
+            # mostly diagrams (run pages fetch theirs).
+            return self._runs_json(session, session.scalars(query).all(), diagram=False)
 
     # Server settings -------------------------------------------------------
 
@@ -1444,110 +1446,181 @@ class Store:
         return row
 
     @staticmethod
-    def _values(session: Session, run_id: str, name: str) -> list[float]:
-        """A metric's values, in step order."""
-        return [
-            from_columns(value, code)
-            for value, code in session.execute(
-                select(MetricPointRow.value, MetricPointRow.code)
-                .where(MetricPointRow.run_id == run_id, MetricPointRow.name == name)
-                .order_by(MetricPointRow.step)
-            )
-        ]
+    def _in_chunks(ids: Sequence[str]):
+        """[ids] in slices small enough for one IN (...) list."""
+        for start in range(0, len(ids), _CHUNK):
+            yield ids[start:start + _CHUNK]
 
     @classmethod
-    def _simulation_json(cls, session: Session, run_id: str) -> dict | None:
-        """A simulation's settings, with its latest simulated time and a
-        preview of its monitored value; None for a training run."""
-        row = session.get(RunSimulationRow, run_id)
-        if row is None:
-            return None
-        latest = session.execute(
-            select(MetricPointRow.value, MetricPointRow.code)
-            .where(MetricPointRow.run_id == run_id, MetricPointRow.name == SIM_TIME)
-            .order_by(MetricPointRow.step.desc())
-            .limit(1)
-        ).first()
-        monitor = row.info.get("monitor")
-        preview = (downsample(cls._values(session, run_id, monitor), LOSS_PREVIEW_POINTS,
-                              lambda v: v) if monitor else [])
-        resume = session.get(RunResumeRow, run_id)
-        return {
-            **row.info,
-            "time": None if latest is None else encode_float(from_columns(*latest)),
-            # Its simulated time when its latest process took over, for its pace.
-            **({"resumedAtTime": resume.sim_time}
-               if resume is not None and resume.sim_time is not None else {}),
-            "preview": [encode_float(v) for v in preview],
-        }
+    def _by_id(cls, session: Session, table, ids: Sequence[str]) -> dict:
+        """The rows of a table keyed by run id (one row per run at most)."""
+        found = {}
+        for chunk in cls._in_chunks(ids):
+            for row in session.scalars(select(table).where(table.run_id.in_(chunk))):
+                found[row.run_id] = row
+        return found
 
     @classmethod
-    def _run_json(cls, session: Session, row: RunRow) -> dict:
-        losses = cls._values(session, row.id, TRAIN_LOSS)
-        preview = downsample(losses, LOSS_PREVIEW_POINTS, lambda v: v)
-        notes = session.get(RunNotesRow, row.id)
-        system = session.get(RunSystemRow, row.id)
-        resume = session.get(RunResumeRow, row.id)
-        stop = session.get(RunStopRow, row.id)
-        jobs = session.scalars(
-            select(RunJobRow).where(RunJobRow.run_id == row.id).order_by(RunJobRow.seq)
-        ).all()
-        thin = session.get(RunThinRow, row.id)
-        health = session.scalars(
-            select(RunHealthRow).where(RunHealthRow.run_id == row.id)
-            .order_by(RunHealthRow.at.desc(), RunHealthRow.step.desc()).limit(HEALTH_SHOWN)
-        ).all()
-        return {
-            "id": row.id,
-            "name": row.name,
-            "project": row.project,
-            "host": row.host,
-            "status": row.status,
-            "startedAt": iso(row.started_at),
-            "endedAt": iso(row.ended_at),
-            "currentStep": row.current_step,
-            # Where its latest process took over (a continued run), for its pace.
-            "resumedAtStep": resume.step if resume else 0,
-            "totalSteps": row.total_steps,
-            "currentEpoch": row.current_epoch,
-            "totalEpochs": row.total_epochs,
-            "hyperparameters": row.hyperparameters,
-            "architecture": row.architecture,
-            "lossPreview": [encode_float(v) for v in preview],
-            "statusMessage": row.status_message,
-            # Asked from the app to stop (until it ends).
-            "stopRequestedAt": iso(stop.requested_at) if stop else None,
-            # Each process (Slurm job) that ran it, in order.
-            "jobs": [
-                {"jobId": j.job_id, "submittedAt": iso(j.submitted_at), "startedAt": iso(j.started_at),
-                 "endedAt": iso(j.ended_at), "status": j.status, "message": j.message,
-                 "startStep": j.start_step, "endStep": j.end_step}
-                for j in jobs
-            ],
-            # Thinned out to save space (Store.thin_run), and how far.
-            "thinnedAt": iso(thin.at) if thin else None,
-            "thinnedTo": thin.max_points if thin else None,
-            # Training problems the logger saw, newest first.
-            "health": [
-                {"kind": h.kind, "step": h.step, "message": h.message, "at": iso(h.at)}
-                for h in health
-            ],
-            "tags": list(notes.tags) if notes else [],
-            "notes": notes.notes if notes else "",
-            "system": system.info if system else None,
-            "simulation": cls._simulation_json(session, row.id),
-            "datasets": list(session.scalars(
-                select(DatasetUseRow.dataset_id).where(DatasetUseRow.run_id == row.id)
-                .order_by(DatasetUseRow.dataset_id)
-            )),
-            # Notes agents wrote on it (apart from the person's), oldest first.
-            "agentNotes": [
-                {"seq": n.seq, "at": iso(n.at), "agent": n.agent, "provider": n.provider,
-                 "project": n.project, "text": n.text}
-                for n in session.scalars(select(RunAgentNoteRow).where(
-                    RunAgentNoteRow.run_id == row.id).order_by(RunAgentNoteRow.seq))
-            ],
-        }
+    def _rows_by_run(cls, session: Session, table, ids: Sequence[str], *order) -> dict:
+        """The rows of a table grouped by run id, each group in [order]."""
+        found: dict[str, list] = defaultdict(list)
+        for chunk in cls._in_chunks(ids):
+            query = select(table).where(table.run_id.in_(chunk)).order_by(table.run_id, *order)
+            for row in session.scalars(query):
+                found[row.run_id].append(row)
+        return found
+
+    @classmethod
+    def _curves(cls, session: Session, wanted: dict[str, str]) -> dict[str, list[float]]:
+        """For each run id, the values of the metric [wanted] names for it,
+        in step order (one query per metric name, not per run)."""
+        by_name: dict[str, list[str]] = defaultdict(list)
+        for run_id, name in wanted.items():
+            by_name[name].append(run_id)
+        found: dict[str, list[float]] = defaultdict(list)
+        for name, ids in by_name.items():
+            for chunk in cls._in_chunks(ids):
+                rows = session.execute(
+                    select(MetricPointRow.run_id, MetricPointRow.value, MetricPointRow.code)
+                    .where(MetricPointRow.run_id.in_(chunk), MetricPointRow.name == name)
+                    .order_by(MetricPointRow.run_id, MetricPointRow.step))
+                for run_id, value, code in rows:
+                    found[run_id].append(from_columns(value, code))
+        return found
+
+    @classmethod
+    def _latest_values(cls, session: Session, name: str, ids: Sequence[str]) -> dict[str, float]:
+        """Each run's latest value of a metric (at its highest step)."""
+        found = {}
+        for chunk in cls._in_chunks(ids):
+            last = (select(MetricPointRow.run_id, func.max(MetricPointRow.step).label("step"))
+                    .where(MetricPointRow.run_id.in_(chunk), MetricPointRow.name == name)
+                    .group_by(MetricPointRow.run_id).subquery())
+            rows = session.execute(
+                select(MetricPointRow.run_id, MetricPointRow.value, MetricPointRow.code)
+                .join(last, (MetricPointRow.run_id == last.c.run_id)
+                      & (MetricPointRow.step == last.c.step))
+                .where(MetricPointRow.name == name))
+            for run_id, value, code in rows:
+                found[run_id] = from_columns(value, code)
+        return found
+
+    @classmethod
+    def _run_json(cls, session: Session, row: RunRow, *, diagram: bool = True) -> dict:
+        """A run as the app shows it; [diagram] False leaves out the network
+        diagram (`architecture.flow`, the largest part, which only the run's
+        own page draws)."""
+        return cls._runs_json(session, [row], diagram=diagram)[0]
+
+    @classmethod
+    def _runs_json(cls, session: Session, rows: Sequence[RunRow], *,
+                   diagram: bool = True) -> list[dict]:
+        """[rows] as the app shows them, with a fixed number of queries
+        however many runs there are (the runs list has hundreds)."""
+        ids = [row.id for row in rows]
+        notes = cls._by_id(session, RunNotesRow, ids)
+        systems = cls._by_id(session, RunSystemRow, ids)
+        resumes = cls._by_id(session, RunResumeRow, ids)
+        stops = cls._by_id(session, RunStopRow, ids)
+        thins = cls._by_id(session, RunThinRow, ids)
+        simulations = cls._by_id(session, RunSimulationRow, ids)
+        jobs = cls._rows_by_run(session, RunJobRow, ids, RunJobRow.seq)
+        healths = cls._rows_by_run(session, RunHealthRow, ids,
+                                   RunHealthRow.at.desc(), RunHealthRow.step.desc())
+        agent_notes = cls._rows_by_run(session, RunAgentNoteRow, ids, RunAgentNoteRow.seq)
+        datasets: dict[str, list[str]] = defaultdict(list)
+        for chunk in cls._in_chunks(ids):
+            for run_id, dataset_id in session.execute(
+                    select(DatasetUseRow.run_id, DatasetUseRow.dataset_id)
+                    .where(DatasetUseRow.run_id.in_(chunk))
+                    .order_by(DatasetUseRow.run_id, DatasetUseRow.dataset_id)):
+                datasets[run_id].append(dataset_id)
+        losses = cls._curves(session, {run_id: TRAIN_LOSS for run_id in ids})
+        monitors = cls._curves(session, {
+            run_id: sim.info["monitor"] for run_id, sim in simulations.items()
+            if sim.info.get("monitor")})
+        sim_times = cls._latest_values(session, SIM_TIME, list(simulations))
+
+        def simulation_json(run_id: str) -> dict | None:
+            """A simulation's settings, with its latest simulated time and a
+            preview of its monitored value; None for a training run."""
+            sim = simulations.get(run_id)
+            if sim is None:
+                return None
+            resume = resumes.get(run_id)
+            time = sim_times.get(run_id)
+            preview = downsample(monitors.get(run_id, []), LOSS_PREVIEW_POINTS, lambda v: v)
+            return {
+                **sim.info,
+                "time": None if time is None else encode_float(time),
+                # Its simulated time when its latest process took over, for its pace.
+                **({"resumedAtTime": resume.sim_time}
+                   if resume is not None and resume.sim_time is not None else {}),
+                "preview": [encode_float(v) for v in preview],
+            }
+
+        def architecture(row: RunRow):
+            if diagram or not isinstance(row.architecture, dict):
+                return row.architecture
+            return {k: v for k, v in row.architecture.items() if k not in ("flow", "input")}
+
+        result = []
+        for row in rows:
+            run_notes = notes.get(row.id)
+            system = systems.get(row.id)
+            resume = resumes.get(row.id)
+            stop = stops.get(row.id)
+            thin = thins.get(row.id)
+            preview = downsample(losses.get(row.id, []), LOSS_PREVIEW_POINTS, lambda v: v)
+            result.append({
+                "id": row.id,
+                "name": row.name,
+                "project": row.project,
+                "host": row.host,
+                "status": row.status,
+                "startedAt": iso(row.started_at),
+                "endedAt": iso(row.ended_at),
+                "currentStep": row.current_step,
+                # Where its latest process took over (a continued run), for its pace.
+                "resumedAtStep": resume.step if resume else 0,
+                "totalSteps": row.total_steps,
+                "currentEpoch": row.current_epoch,
+                "totalEpochs": row.total_epochs,
+                "hyperparameters": row.hyperparameters,
+                "architecture": architecture(row),
+                "lossPreview": [encode_float(v) for v in preview],
+                "statusMessage": row.status_message,
+                # Asked from the app to stop (until it ends).
+                "stopRequestedAt": iso(stop.requested_at) if stop else None,
+                # Each process (Slurm job) that ran it, in order.
+                "jobs": [
+                    {"jobId": j.job_id, "submittedAt": iso(j.submitted_at),
+                     "startedAt": iso(j.started_at), "endedAt": iso(j.ended_at),
+                     "status": j.status, "message": j.message,
+                     "startStep": j.start_step, "endStep": j.end_step}
+                    for j in jobs.get(row.id, [])
+                ],
+                # Thinned out to save space (Store.thin_run), and how far.
+                "thinnedAt": iso(thin.at) if thin else None,
+                "thinnedTo": thin.max_points if thin else None,
+                # Training problems the logger saw, newest first.
+                "health": [
+                    {"kind": h.kind, "step": h.step, "message": h.message, "at": iso(h.at)}
+                    for h in healths.get(row.id, [])[:HEALTH_SHOWN]
+                ],
+                "tags": list(run_notes.tags) if run_notes else [],
+                "notes": run_notes.notes if run_notes else "",
+                "system": system.info if system else None,
+                "simulation": simulation_json(row.id),
+                "datasets": datasets.get(row.id, []),
+                # Notes agents wrote on it (apart from the person's), oldest first.
+                "agentNotes": [
+                    {"seq": n.seq, "at": iso(n.at), "agent": n.agent, "provider": n.provider,
+                     "project": n.project, "text": n.text}
+                    for n in agent_notes.get(row.id, [])
+                ],
+            })
+        return result
 
     HEADLINE_METRICS = ("val/rel_l2", "val/loss", "train/loss")
 

@@ -283,7 +283,8 @@ the main token, or, where marked, the job token (refused with 403
 elsewhere).
 Field names and shapes are exactly what the app's models read (`fromJson` in
 `lib/models/`). Non-finite numbers travel as the strings `"NaN"`,
-`"Infinity"` and `"-Infinity"`.
+`"Infinity"` and `"-Infinity"`. Answers over 1 KB come gzip-compressed to
+clients that accept it (backup downloads excepted).
 
 | Method and path | What it does |
 |---|---|
@@ -292,7 +293,7 @@ Field names and shapes are exactly what the app's models read (`fromJson` in
 | `POST /api/token/rotate` | A new main token, `{"token": ...}`, shown this once; the old one stops working |
 | `POST /api/job-token` | Makes a new job token (replacing any), `{"token": ...}`, shown this once |
 | `DELETE /api/job-token` | Removes the job token |
-| `GET /api/runs?status=` | All runs (or those with that status), newest first, each with a 60-point loss preview. Job token: `status=queued` only |
+| `GET /api/runs?status=` | All runs (or those with that status), newest first, each with a 60-point loss preview and without its network diagram (`architecture.flow` and `input`, which `GET /api/runs/{id}` has). Job token: `status=queued` only |
 | `GET /api/runs/{id}` | One run (404 if unknown) |
 | `PUT /api/runs/{id}` | Creates or updates a run's description (the logger does this). `queued: true` for a job still waiting (`soliton sbatch`); with `updateOnly: true`, 404 instead of creating it. Job token too |
 | `POST /api/runs/{id}/stop` | Asks a live run to stop (the app's Stop button); 409 if it isn't live. Its logger's next upload hears `{"stop": true}` |

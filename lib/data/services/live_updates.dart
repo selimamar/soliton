@@ -159,6 +159,12 @@ class _Link {
 class LiveUpdates extends Notifier<LiveStatus> {
   static const refreshDelay = Duration(milliseconds: 750);
 
+  /// The runs list (every run, so the largest answer) reloads at most this
+  /// often while runs keep changing, and never while it is still loading:
+  /// a reload started over an unfinished one would cancel it, and on a
+  /// busy server the first load would then never finish.
+  static const listInterval = Duration(seconds: 5);
+
   /// No message for this long (the server pings every 25 s): the
   /// connection is gone, even if it never said so.
   static const silenceLimit = Duration(seconds: 60);
@@ -171,6 +177,7 @@ class LiveUpdates extends Notifier<LiveStatus> {
   Timer? _refreshTimer;
   final _changedRuns = <String>{};
   var _refreshList = false;
+  Timer? _listCooldown; // Running: the list reloaded less than [listInterval] ago.
   var _generation = 0; // Ignores sockets from a previous set of connections.
 
   @override
@@ -191,6 +198,8 @@ class LiveUpdates extends Notifier<LiveStatus> {
       }
       _refreshTimer?.cancel();
       _refreshTimer = null;
+      _listCooldown?.cancel();
+      _listCooldown = null;
     });
     if (links.isEmpty) return LiveStatus.off;
     for (final link in links) {
@@ -387,7 +396,7 @@ class LiveUpdates extends Notifier<LiveStatus> {
 
   void _refresh() {
     _refreshTimer = null;
-    if (_refreshList) ref.invalidate(allRunsProvider);
+    if (_refreshList) _refreshListSoon();
     if (_changedRuns.isNotEmpty) ref.invalidate(latestMetricsProvider);
     for (final runId in _changedRuns) {
       ref.invalidate(runProvider(runId));
@@ -402,6 +411,21 @@ class LiveUpdates extends Notifier<LiveStatus> {
       ref.invalidate(runChecksProvider(runId));
     }
     _changedRuns.clear();
+  }
+
+  /// Reloads the runs list now if it may, else as soon as it may.
+  void _refreshListSoon() {
+    if (_listCooldown != null) return; // Its end reloads the list.
+    if (ref.read(allRunsProvider.exists) && ref.read(allRunsProvider).isLoading) {
+      // Still loading: look again shortly.
+      _refreshTimer ??= Timer(refreshDelay, _refresh);
+      return;
+    }
     _refreshList = false;
+    ref.invalidate(allRunsProvider);
+    _listCooldown = Timer(listInterval, () {
+      _listCooldown = null;
+      if (_refreshList) _scheduleRefresh(list: true);
+    });
   }
 }

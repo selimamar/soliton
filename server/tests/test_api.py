@@ -114,7 +114,10 @@ def test_a_run_reads_back_in_the_apps_format(client, clock):
     assert run["currentStep"] == 99
     assert run["currentEpoch"] == 9
     assert list(run["hyperparameters"].items()) == list(HYPERPARAMETERS.items())
-    assert run["architecture"] == ARCHITECTURE
+    # The list leaves out the network diagram; the run's own page has it.
+    assert run["architecture"] == {
+        k: v for k, v in ARCHITECTURE.items() if k not in ("flow", "input")}
+    assert client.get(f"/api/runs/{run['id']}").json()["architecture"] == ARCHITECTURE
     assert 0 < len(run["lossPreview"]) <= 60
     assert run["lossPreview"][0] == pytest.approx(2.0)
     assert run["lossPreview"][-1] == pytest.approx(1.01)
@@ -1532,3 +1535,72 @@ def test_soliton_queue_updates_queued_jobs_without_their_keys(app, client):
         assert job.post("/api/runs/q/events", json=cancelled).status_code == 200
         # But not the description itself, nor once it ended.
         assert job.put("/api/runs/q", json={"name": "x"}).status_code == 403
+
+
+def _queries(app, request) -> int:
+    """How many SQL statements [request] costs."""
+    from sqlalchemy import event
+
+    engine = app.state.store._sessions.kw["bind"]
+    count = 0
+
+    def counted(*_):
+        nonlocal count
+        count += 1
+
+    event.listen(engine, "before_cursor_execute", counted)
+    try:
+        request()
+    finally:
+        event.remove(engine, "before_cursor_execute", counted)
+    return count
+
+
+def _some_runs(client, first: int, last: int):
+    """Training runs with a curve, notes and a health warning, and a
+    simulation, so every part of a run's description has something."""
+    for i in range(first, last):
+        run_id = f"run-{i}"
+        create_run(client, run_id)
+        send(client, [metrics(s, train__loss=2.0 - s / 100) for s in range(80)], run_id=run_id)
+        client.patch(f"/api/runs/{run_id}", json={"tags": ["t"], "notes": f"run {i}"})
+        send(client, [{"type": "health", "kind": "nan", "step": 3,
+                       "message": "Loss became NaN"}], run_id=run_id)
+        create_run(client, f"sim-{i}", totalSteps=0,
+                   simulation={"tEnd": 10, "monitor": "energy"})
+        send(client, [metrics(s, sim__t=0.5 * s, energy=1.0 - 0.01 * s) for s in range(70)],
+             run_id=f"sim-{i}")
+
+
+def test_the_runs_list_is_each_run_without_its_diagram(client):
+    _some_runs(client, 0, 3)
+    listed = client.get("/api/runs").json()
+    assert len(listed) == 6
+    by_id = {run["id"]: run for run in listed}
+    assert by_id["run-1"]["health"] and by_id["run-1"]["notes"] == "run 1"
+    assert by_id["run-1"]["lossPreview"]
+    assert by_id["sim-1"]["simulation"]["time"] == 34.5
+    assert by_id["sim-1"]["simulation"]["preview"]
+    for run in listed:
+        alone = client.get(f"/api/runs/{run['id']}").json()
+        assert alone["architecture"]["flow"], "a run's own page has its diagram"
+        alone["architecture"] = {k: v for k, v in alone["architecture"].items()
+                                 if k not in ("flow", "input")}
+        assert run == alone
+
+
+def test_the_runs_list_costs_the_same_queries_for_more_runs(app, client):
+    _some_runs(client, 0, 2)
+    few = _queries(app, lambda: client.get("/api/runs"))
+    _some_runs(client, 2, 8)
+    many = _queries(app, lambda: client.get("/api/runs"))
+    assert many == few, "one query per kind of detail, not per run"
+
+
+def test_large_answers_come_compressed(client):
+    _some_runs(client, 0, 3)
+    reply = client.get("/api/runs", headers={"Accept-Encoding": "gzip"})
+    assert reply.headers["content-encoding"] == "gzip"
+    assert len(reply.json()) == 6
+    plain = client.get("/api/runs", headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in plain.headers

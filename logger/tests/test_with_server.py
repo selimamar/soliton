@@ -158,9 +158,12 @@ def test_the_demo_runs_end_to_end(tmp_path, database_url, monkeypatch):
         assert {"train/loss", "val/loss", "val/accuracy", "optim/lr", "optim/grad_norm"} <= names
         assert list(stored["hyperparameters"])[:3] == ["Training samples", "Validation samples", "Loss"]
         assert stored["hyperparameters"]["Loss"] == "CrossEntropyLoss"
-        drawn = [(f["type"], f["width"]) for f in stored["architecture"]["flow"] if f["kind"] == "linear"]
+        # The network diagram is on the run itself, not in the runs list.
+        assert "flow" not in stored["architecture"]
+        architecture = server.get(f"/api/runs/{stored['id']}")["architecture"]
+        drawn = [(f["type"], f["width"]) for f in architecture["flow"] if f["kind"] == "linear"]
         assert drawn == [("Linear", 128), ("Linear", 128), ("Linear", 64), ("Linear", 10)]
-        assert stored["architecture"]["input"]["width"] == 32
+        assert architecture["input"]["width"] == 32
         assert stored["system"]["python"] and stored["system"]["cpuCores"] >= 1
         assert "system/memory_gb" in names, "sampled as soon as the run starts"
 
