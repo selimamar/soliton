@@ -486,7 +486,46 @@ first start and deletes the old copy. Disconnecting deletes it everywhere.
 17. ~~Overview: all your work over a period (totals, a calendar with week
     and month recaps, the lab clock, compute by project, a family tree of
     each project's runs)~~
-18. Next ideas: accounts for several people,
+18. ~~Agents: their own tokens, `soliton mcp`, badges on the runs they
+    start, notes on runs, the board as a work queue, suggested runs,
+    `soliton doctor`, the skills to download from Settings → Agents~~
+19. Agents that react to runs instead of launching and forgetting:
+    - `soliton wait <run> --until finished|crashed|diverged|started`, which
+      blocks on the server's live updates and exits with a code per outcome
+    - webhooks on the alerts the server already sends (finished, crashed,
+      diverged, time limit, job started), e.g. to wake a scheduled agent
+    - **Hand to agent** on a crashed run in the app: a card or a prompt with
+      the crash bundle, so you can triage from your phone
+20. You stay in control of autonomous work:
+    - approving launches from the phone (`soliton sbatch --await-approval`
+      shows the script, resources, estimated cost and the agent's reason)
+    - budgets per project in GPU-hours or dollars; runs past the budget
+      wait for approval
+    - steering beyond Stop (`run.commands()`): checkpoint now, evaluate
+      now, change the learning rate
+21. Studies run by an agent, from **Scaling law** and **Sweep** buttons on a
+    run or a family-tree node:
+    - a setup sheet with defaults: what to scale (model size, data,
+      compute) and how many sizes, or which hyperparameters and their
+      ranges; the metric; a budget cap with the estimated cost; the agent
+    - a study on the server (settings, budget, linked runs, result); runs
+      join it through `SOLITON_STUDY`; MCP tools `get_study`,
+      `update_study`, `list_studies`; a procedure for each in the skills
+      (same recipe across sizes, learning rate retuned per size; coarse
+      random search, then refine; stop clearly bad runs early)
+    - a study page: progress and budget used; for a scaling law, the metric
+      against parameters or compute on log axes with the fitted power law
+      (computed by the app, not the agent), its exponent and an
+      extrapolation; for a sweep, the Sweep views, which settings matter,
+      the best settings and "Make this the baseline"
+    - phases: (1) studies, tools and views, with the agent working its
+      cards when asked or on a `/loop`; (2) `soliton agent watch`, which
+      starts `claude -p` or `codex exec` on your machine when a study is
+      assigned, for one-click studies; (3) early stopping and enforced
+      budgets (with 20)
+    - Soliton still calls no AI model: the button makes a card, and your
+      agent does the work
+22. Next ideas: accounts for several people,
     native push (APNs/FCM), signing the Apple apps with a developer team
 
 ## License
