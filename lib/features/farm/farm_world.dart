@@ -148,11 +148,49 @@ class FarmDuck {
   /// 0 to 1 as it pops out of its egg; 1 once grown.
   double pop = 1;
 
+  /// The herd it's folded into on a crowded farm, if any.
+  FarmHerd? herd;
+
+  /// How it shows: on its own, as a faded silhouette behind its herd's
+  /// leader, or not at all (folded deeper into its herd).
+  DuckShow show = DuckShow.alone;
+
+  /// Finished within the last day: it stays out of herds, marked "new".
+  bool fresh = false;
+
+  /// Drawn on its own (alone or leading a herd): it walks, is tapped and
+  /// labelled.
+  bool get shown => show == DuckShow.alone;
+
   String get id => run.id;
   bool get blinking => blinkIn < 0 || asleep;
 
   /// Where its body is, for tapping and for marking it.
   Offset get centre => position.translate(0, -animal.centre * scale);
+}
+
+/// How a finished run's animal shows on the farm.
+enum DuckShow { alone, behind, hidden }
+
+/// A project's (or other group's) older runs, folded together when the farm
+/// gets crowded: its best run walks in front, a few faded silhouettes
+/// follow, and a label gives the count. Tapping it opens the group.
+class FarmHerd {
+  FarmHerd._(this.label, this.members);
+
+  /// The group, e.g. the project's name.
+  final String label;
+
+  /// Best first: the first leads.
+  final List<FarmDuck> members;
+
+  FarmDuck get leader => members.first;
+  int get size => members.length;
+
+  /// What a tap on it selects: [FarmWorld.hitTest] returns this.
+  String get id => '$herdPrefix$label';
+
+  static const herdPrefix = 'herd:';
 }
 
 /// A bit of weather (or a firefly), drifting across the farm.
@@ -254,6 +292,44 @@ class FarmWorld extends ChangeNotifier {
   /// Seconds since the farm started.
   double time = 0;
 
+  /// On a crowded farm, each big group's older runs fold into one herd.
+  final List<FarmHerd> herds = [];
+
+  /// The group opened from a herd: only its runs show, in rows, best first.
+  String? openGroup;
+
+  /// Which group each finished run belongs to (its project, or what the
+  /// runs list is grouped by), and its rank in that group (1 is best).
+  Map<String, String> _groups = const {};
+  Map<String, int> _ranks = const {};
+  DateTime? _now;
+
+  /// At most this many eggs sit in the nest; the rest are counted.
+  static const nestEggs = 8;
+
+  /// The eggs in the nest, live ones first.
+  Iterable<FarmEgg> get nestedEggs => eggs.take(nestEggs);
+
+  /// Live, crashed and queued runs past what fits in the nest.
+  int get eggsLeftOver => math.max(0, eggs.length - nestEggs);
+
+  /// The nest's places: its eggs, and one for the count of the rest.
+  int get _nestSlots => math.min(eggs.length, nestEggs) + (eggsLeftOver > 0 ? 1 : 0);
+
+  /// How many animals the pasture holds before groups fold into herds:
+  /// about one per 70 × 70 points.
+  int get capacity => _layout == null
+      ? 1 << 30
+      : math.max(6, (layout.pasture.width * layout.pasture.height / 4900).floor());
+
+  /// Finished runs shown on their own, or as their herd's leader.
+  Iterable<FarmDuck> get shownDucks => ducks.where((d) => d.shown);
+
+  FarmHerd? herdOf(String label) => herds.where((h) => h.label == label).firstOrNull;
+
+  /// The runs in [openGroup], best first.
+  List<FarmDuck> get openMembers => _membersOf(openGroup);
+
   /// Goes up whenever ducks or eggs come or go, or the selection changes,
   /// so painters know their semantics (and still pictures) are stale.
   int version = 0;
@@ -285,6 +361,7 @@ class FarmWorld extends ChangeNotifier {
           ..target = duck.position;
       }
     }
+    if (_layout != null) _regroup();
     version++;
     notifyListeners();
   }
@@ -333,11 +410,11 @@ class FarmWorld extends ChangeNotifier {
     final old = _layout;
     if (old != null &&
         old.size == size &&
-        old.eggs == eggs.length &&
+        old.eggs == _nestSlots &&
         old.bottomInset == bottomInset) {
       return;
     }
-    _layout = FarmLayout(size, eggs: eggs.length, bottomInset: bottomInset);
+    _layout = FarmLayout(size, eggs: _nestSlots, bottomInset: bottomInset);
     if (old != null) {
       Offset move(Offset p) =>
           Offset(p.dx / old.size.width * size.width, p.dy / old.size.height * size.height);
@@ -349,7 +426,7 @@ class FarmWorld extends ChangeNotifier {
           ..target = duck.position;
       }
     }
-    if (!animate) _standInRows();
+    _regroup();
     _placeEggs();
     _makeWeather();
     version++;
@@ -392,18 +469,172 @@ class FarmWorld extends ChangeNotifier {
 
     int byAge(Run a, Run b) => a.startedAt.compareTo(b.startedAt);
     ducks.sort((a, b) => byAge(a.run, b.run));
-    eggs.sort((a, b) => byAge(a.run, b.run));
+    // Live runs take the nest first, then crashed ones, then queued.
+    int nestOrder(RunStatus s) => switch (s) {
+      RunStatus.live => 0,
+      RunStatus.crashed => 1,
+      _ => 2,
+    };
+    eggs.sort((a, b) {
+      final c = nestOrder(a.run.status).compareTo(nestOrder(b.run.status));
+      return c != 0 ? c : byAge(a.run, b.run);
+    });
     families = {for (final run in runs) ?familyOf(run)}.toList()..sort();
     if (selectedId != null && !byId.containsKey(selectedId)) selectedId = null;
 
-    if (layout.eggs != eggs.length) {
+    if (layout.eggs != _nestSlots) {
       // The nest grows or shrinks to fit; the pasture below moves with it.
-      _layout = FarmLayout(layout.size, eggs: eggs.length, bottomInset: layout.bottomInset);
+      _layout = FarmLayout(layout.size, eggs: _nestSlots, bottomInset: layout.bottomInset);
       changed = true;
     }
-    if (!animate) _standInRows();
+    if (changed) _regroup();
     _placeEggs();
     if (changed) version++;
+  }
+
+  /// Sets which group each finished run is in and its rank there (1 is
+  /// best), and the time (runs finished within a day stay out of herds).
+  /// Herds are worked out afresh when any of it changes.
+  void setGroups(Map<String, String> groups, Map<String, int> ranks, DateTime now) {
+    final day = DateTime(now.year, now.month, now.day, now.hour);
+    if (mapEquals(groups, _groups) && mapEquals(ranks, _ranks) && day == _now) return;
+    _groups = groups;
+    _ranks = ranks;
+    _now = day;
+    if (openGroup != null && !groups.containsValue(openGroup)) openGroup = null;
+    _regroup();
+    version++;
+    notifyListeners();
+  }
+
+  /// Opens [group]'s herd: the farm shows only its runs, in rows, best
+  /// first. Null closes it, back to the whole farm.
+  void openHerd(String? group) {
+    if (group == openGroup) return;
+    final closing = openGroup;
+    openGroup = group;
+    selectedId = null;
+    if (group == null && closing != null && _layout != null) {
+      // Back out to the pasture, from where they stood in rows.
+      for (final duck in _membersOf(closing)) {
+        duck
+          ..scale = scaleFor(duck.run.parameterCount) * duck.animal.size
+          ..position = _pastureSpot()
+          ..target = duck.position;
+      }
+    }
+    _regroup();
+    version++;
+    notifyListeners();
+  }
+
+  /// The runs of [group], best first (unranked ones newest first).
+  List<FarmDuck> _membersOf(String? group) {
+    if (group == null) return const [];
+    final members = [
+      for (final d in ducks)
+        if (_groups[d.id] == group) d,
+    ];
+    members.sort((a, b) {
+      final ra = _ranks[a.id], rb = _ranks[b.id];
+      if (ra != null || rb != null) return (ra ?? 1 << 30).compareTo(rb ?? 1 << 30);
+      return b.run.startedAt.compareTo(a.run.startedAt);
+    });
+    return members;
+  }
+
+  /// Folds the biggest groups into herds until the pasture holds what's
+  /// left, or lays out the open group.
+  void _regroup() {
+    herds.clear();
+    final now = _now;
+    for (final duck in ducks) {
+      duck
+        ..herd = null
+        ..show = DuckShow.alone
+        ..fresh =
+            now != null && now.difference(duck.run.endedAt ?? duck.run.startedAt).inHours < 24;
+    }
+    if (_layout == null) return;
+    if (openGroup != null) {
+      _layOutOpenGroup();
+      return;
+    }
+    if (ducks.length > capacity) {
+      final byGroup = <String, List<FarmDuck>>{};
+      for (final duck in ducks) {
+        final group = _groups[duck.id];
+        if (group == null || duck.fresh) continue;
+        (byGroup[group] ??= []).add(duck);
+      }
+      final biggest = byGroup.keys.toList()
+        ..sort((a, b) => byGroup[b]!.length.compareTo(byGroup[a]!.length));
+      var shown = ducks.length;
+      for (final group in biggest) {
+        if (shown <= capacity) break;
+        final members = _membersOf(group).where((d) => !d.fresh).toList();
+        if (members.length < 2) continue;
+        final herd = FarmHerd._(group, members);
+        herds.add(herd);
+        for (final (i, duck) in members.indexed) {
+          duck
+            ..herd = herd
+            ..show = i == 0 ? DuckShow.alone : (i <= 3 ? DuckShow.behind : DuckShow.hidden);
+        }
+        shown -= members.length - 1;
+      }
+    }
+    if (selectedId != null && ducks.any((d) => d.id == selectedId && !d.shown)) selectedId = null;
+    if (!animate) _standInRows();
+    _follow();
+  }
+
+  /// The open group in rows across the farm, best first (top left), each
+  /// animal smaller when there are many.
+  void _layOutOpenGroup() {
+    final members = _membersOf(openGroup);
+    for (final duck in ducks) {
+      duck.show = DuckShow.hidden;
+    }
+    if (members.isEmpty) return;
+    final size = layout.size;
+    final area = Rect.fromLTRB(20, 64, size.width - 20, size.height - 16 - layout.bottomInset);
+    final columns = math.max(1, math.min(members.length, (area.width / 64).floor()));
+    final rows = (members.length / columns).ceil();
+    final rowHeight = math.max(1.0, area.height / rows);
+    final shrink = (rowHeight / 76).clamp(0.4, 1.0);
+    final columnWidth = area.width / columns;
+    for (final (i, duck) in members.indexed) {
+      duck
+        ..show = DuckShow.alone
+        ..scale = scaleFor(duck.run.parameterCount) * duck.animal.size * shrink
+        ..position = Offset(
+          area.left + columnWidth * (i % columns + 0.5),
+          area.top + rowHeight * (i ~/ columns + 1) - 6,
+        )
+        ..target = duck.position
+        ..facing = 1
+        ..walking = false
+        ..swimming = false
+        ..pop = 1;
+    }
+  }
+
+  /// Keeps each herd's silhouettes just behind its leader.
+  void _follow() {
+    const offsets = [Offset(-18, -5), Offset(-8, -11), Offset(8, -8)];
+    for (final herd in herds) {
+      final leader = herd.leader;
+      for (final (i, duck) in herd.members.skip(1).take(3).indexed) {
+        duck
+          ..position = leader.position + offsets[i] * leader.scale
+          ..target = duck.position
+          ..facing = leader.facing
+          ..walking = leader.walking
+          ..swimming = leader.swimming
+          ..gait = leader.gait + i * 1.3;
+      }
+    }
   }
 
   FarmDuck _newDuck(Run run, Offset at) {
@@ -435,18 +666,46 @@ class FarmWorld extends ChangeNotifier {
 
   void _placeEggs() {
     for (final (i, egg) in eggs.indexed) {
-      egg.position = layout.eggSlot(i, eggs.length);
+      egg.position = i < nestEggs ? layout.eggSlot(i, _nestSlots) : layout.nest.center;
     }
   }
 
+  /// Where the count of eggs that don't fit in the nest goes.
+  Offset get leftOverSlot => layout.eggSlot(_nestSlots - 1, _nestSlots);
+
   /// Still ducks stand in rows across the pasture, oldest first.
   void _standInRows() {
+    if (openGroup != null) return;
     final p = layout.pasture;
     final columns = math.max(1, (p.width / 64).floor());
     final step = p.width / columns;
-    for (final (i, duck) in ducks.indexed) {
+    // Animals on their own first, then the herds on their own rows, each
+    // two places wide so its label has room.
+    final singles = [
+      for (final d in shownDucks)
+        if (d.herd == null) d,
+    ];
+    final spots = <(FarmDuck, Offset)>[];
+    for (final (i, duck) in singles.indexed) {
+      spots.add((
+        duck,
+        Offset(p.left + step * (i % columns + 0.5), p.top + 50 + 72 * (i ~/ columns)),
+      ));
+    }
+    final herdRow = (singles.length + columns - 1) ~/ columns;
+    final perRow = math.max(1, columns ~/ 2);
+    for (final (i, herd) in herds.indexed) {
+      spots.add((
+        herd.leader,
+        Offset(
+          p.left + step * (2 * (i % perRow) + (columns == 1 ? 0.5 : 1)),
+          p.top + 50 + 72 * (herdRow + i ~/ perRow),
+        ),
+      ));
+    }
+    for (final (duck, at) in spots) {
       duck
-        ..position = Offset(p.left + step * (i % columns + 0.5), p.top + 50 + 72 * (i ~/ columns))
+        ..position = at
         ..target = duck.position
         ..facing = 1
         ..walking = false
@@ -464,7 +723,8 @@ class FarmWorld extends ChangeNotifier {
   }
 
   void _pickTarget(FarmDuck duck) {
-    if (_random.nextDouble() < (duck.animal.swims ? 0.25 : 0)) {
+    // A herd stays on land, so its silhouettes (maybe moose) can follow.
+    if (_random.nextDouble() < (duck.animal.swims && duck.herd == null ? 0.25 : 0)) {
       final a = _random.nextDouble() * 2 * math.pi, r = _random.nextDouble() * 0.55;
       duck.target =
           layout.pond.center +
@@ -475,7 +735,8 @@ class FarmWorld extends ChangeNotifier {
     } else {
       duck.target = _pastureSpot();
     }
-    duck.wait = 1 + _random.nextDouble() * 2.7;
+    // A herd grazes longer between walks: easier to catch with a finger.
+    duck.wait = duck.herd == null ? 1 + _random.nextDouble() * 2.7 : 4 + _random.nextDouble() * 4;
   }
 
   /// Moves everything on by [dt] seconds.
@@ -483,10 +744,18 @@ class FarmWorld extends ChangeNotifier {
     if (!animate || _layout == null) return;
     time += dt;
     for (final duck in ducks) {
-      if (duck.id == selectedId || duck.asleep) {
-        duck
-          ..walking = false
-          ..pose = null;
+      if (!duck.shown) continue;
+      if (duck.id == selectedId || duck.asleep || openGroup != null) {
+        duck.walking = false;
+        if (openGroup == null || duck.asleep) duck.pose = null;
+        // In an open group they stay in their rows but still look about.
+        if (openGroup != null && !duck.asleep && duck.pose == null && (duck.idleIn -= dt) < 0) {
+          duck
+            ..idleIn = 2 + _random.nextDouble() * 3
+            ..pose = DuckPose.look
+            ..poseTime = 0;
+        }
+        if (duck.pose != null && (duck.poseTime += dt) > 1) duck.pose = null;
       } else if (duck.pose != null) {
         duck.poseTime += dt;
         if (duck.poseTime > 1) duck.pose = null;
@@ -526,6 +795,7 @@ class FarmWorld extends ChangeNotifier {
         ..velocity = shard.velocity.translate(0, 470 * dt);
     }
     shards.removeWhere((s) => s.age > FarmShard.life);
+    _follow();
     _blowWeather(dt);
     notifyListeners();
   }
@@ -543,13 +813,46 @@ class FarmWorld extends ChangeNotifier {
       }
     }
 
-    for (final duck in ducks) {
-      consider(duck.id, duck.centre, math.max(24, (duck.animal.centre + 4) * duck.scale));
+    for (final duck in shownDucks) {
+      // A herd's leader stands for its herd: a tap opens the group.
+      consider(
+        duck.herd?.id ?? duck.id,
+        duck.centre,
+        math.max(24, (duck.animal.centre + 4) * duck.scale + (duck.herd == null ? 0 : 8)),
+      );
     }
-    for (final egg in eggs) {
-      consider(egg.id, egg.centre, 24);
+    if (openGroup == null) {
+      for (final egg in nestedEggs) {
+        consider(egg.id, egg.centre, 24);
+      }
     }
-    return best;
+    if (best != null) return best;
+    // A herd's label opens it too: a bigger target than a walking leader.
+    for (final herd in herds) {
+      if (herdLabelRect(herd).inflate(4).contains(point)) return herd.id;
+    }
+    return null;
+  }
+
+  /// About where a herd's label is drawn, under its leader's feet.
+  /// Kept inside the farm, so a herd by the edge keeps its label whole.
+  Rect herdLabelRect(FarmHerd herd) {
+    final label = '${herd.label} · ${herd.size}';
+    final rect = Rect.fromCenter(
+      center: herd.leader.position.translate(0, 18),
+      width: label.length * 7.0 + 14,
+      height: 20,
+    );
+    return rect.translate(labelShift(rect.left, rect.right), 0);
+  }
+
+  /// How far to move a label spanning [left]–[right] to keep it 4 points
+  /// inside the farm.
+  double labelShift(double left, double right) {
+    final width = _layout?.size.width ?? double.infinity;
+    if (left < 4) return 4 - left;
+    if (right > width - 4) return math.max(4 - left, width - 4 - right);
+    return 0;
   }
 
   /// Scatters the season's weather over the farm, as much as fits its size.

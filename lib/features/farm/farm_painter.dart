@@ -640,21 +640,37 @@ class FarmCreaturesPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final p = palette;
-    for (final egg in world.eggs) {
-      _egg(canvas, egg);
+    final open = world.openGroup != null;
+    if (open) {
+      _paddock(canvas, size);
+    } else {
+      for (final egg in world.nestedEggs) {
+        _egg(canvas, egg);
+      }
+      for (final shard in world.shards) {
+        _shard(canvas, shard);
+      }
     }
-    for (final shard in world.shards) {
-      _shard(canvas, shard);
-    }
-    final standing = [...world.ducks]..sort((a, b) => a.position.dy.compareTo(b.position.dy));
+    final standing = [
+      for (final d in world.ducks)
+        if (d.show != DuckShow.hidden) d,
+    ]..sort((a, b) => a.position.dy.compareTo(b.position.dy));
     for (final duck in standing) {
-      _duck(canvas, duck);
+      if (duck.show == DuckShow.behind) {
+        // A herd's silhouettes, faded behind its leader.
+        canvas.saveLayer(null, Paint()..color = const Color(0x73000000));
+        _duck(canvas, duck);
+        canvas.restore();
+      } else {
+        _duck(canvas, duck);
+      }
     }
     _weather(canvas);
     _night(canvas, size);
     // Labels on top, so a duck walking by doesn't hide another's.
     if (p.style != AppStyle.paper) {
       for (final (i, duck) in world.ducks.indexed) {
+        if (!duck.shown) continue;
         final selected = duck.id == world.selectedId;
         final style = labelStyle.copyWith(color: selected ? p.accent : null);
         final s = duck.scale * duck.pop;
@@ -672,7 +688,25 @@ class FarmCreaturesPainter extends CustomPainter {
         );
       }
     }
-    for (final egg in world.eggs) {
+    for (final best in [
+      for (final herd in world.herds) herd.leader,
+      if (open && world.openMembers.length > 1) world.openMembers.first,
+    ]) {
+      _rosette(canvas, best);
+    }
+    if (world.herds.isNotEmpty) {
+      for (final duck in world.shownDucks) {
+        if (duck.fresh) _pill(canvas, 'new', duck.position.translate(0, 7), fresh: true);
+      }
+    }
+    for (final herd in world.herds) {
+      final leader = herd.leader;
+      _pill(canvas, '${herd.label} · ${herd.size}', leader.position.translate(0, 7));
+    }
+    if (!open && world.eggsLeftOver > 0) {
+      _pill(canvas, '+${world.eggsLeftOver}', world.leftOverSlot.translate(0, -18));
+    }
+    for (final egg in open ? const <FarmEgg>[] : world.nestedEggs) {
       if (p.style == AppStyle.lab) {
         _text(
           canvas,
@@ -854,13 +888,123 @@ class FarmCreaturesPainter extends CustomPainter {
     }
   }
 
+  /// An opened herd's field: the group's own paddock, fenced, over the
+  /// rest of the farm.
+  void _paddock(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = p.ground);
+    final fence = RRect.fromRectAndRadius(
+      Rect.fromLTRB(10, 52, size.width - 10, size.height - 8 - world.layout.bottomInset),
+      const Radius.circular(4),
+    );
+    drawDashed(
+      canvas,
+      Path()..addRRect(fence),
+      Paint()
+        ..color = switch (p.style) {
+          AppStyle.paper => p.dark ? const Color(0xFF7A6248) : const Color(0xFF8A6A48),
+          AppStyle.ink => p.line!,
+          AppStyle.lab => p.accent,
+        }
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = p.style == AppStyle.paper ? 2 : 1,
+      dash: 7,
+      gap: 4,
+    );
+  }
+
+  /// The ribbon a group's best run wears, pinned to its side.
+  void _rosette(Canvas canvas, FarmDuck duck) {
+    final s = duck.scale * duck.pop;
+    final at = duck.centre.translate(-duck.facing * duck.animal.width * 0.18 * s, -2 * s);
+    final r = 6.0 * s.clamp(0.7, 1.4);
+    final gold = switch (p.style) {
+      AppStyle.paper => const Color(0xFFE8B23A),
+      AppStyle.ink => p.line!,
+      AppStyle.lab => p.accent,
+    };
+    final ribbon = Paint()
+      ..color = p.style == AppStyle.paper ? const Color(0xFFC9483B) : gold
+      ..style = p.style == AppStyle.paper ? PaintingStyle.fill : PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (final side in const [-1.0, 1.0]) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(at.dx + side * r * 0.2, at.dy)
+          ..lineTo(at.dx + side * r * 0.9, at.dy + r * 1.9)
+          ..lineTo(at.dx + side * r * 0.45, at.dy + r * 1.6)
+          ..lineTo(at.dx + side * r * 0.1, at.dy + r * 2.0)
+          ..close(),
+        ribbon,
+      );
+    }
+    final disc = Paint()
+      ..color = p.style == AppStyle.paper ? gold : p.ground
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(at, r, disc);
+    canvas.drawCircle(
+      at,
+      r,
+      Paint()
+        ..color = p.style == AppStyle.paper ? const Color(0xFFB07F1C) : gold
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+    canvas.drawCircle(
+      at,
+      r * 0.45,
+      Paint()
+        ..color = p.style == AppStyle.paper ? const Color(0xFFFFE7A3) : gold
+        ..style = p.style == AppStyle.paper ? PaintingStyle.fill : PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+  }
+
+  /// A small rounded label centred under [at]: a herd's name and count,
+  /// "new", or the eggs that don't fit in the nest.
+  void _pill(Canvas canvas, String label, Offset at, {bool fresh = false}) {
+    final style = labelStyle.copyWith(
+      fontSize: fresh ? 9.5 : 11,
+      fontStyle: FontStyle.normal,
+      color: fresh && p.style == AppStyle.paper ? const Color(0xFF5A4210) : p.text,
+    );
+    final painter = text.get(label, style);
+    var box = Rect.fromCenter(
+      center: at.translate(0, painter.height / 2 + 2),
+      width: painter.width + 14,
+      height: painter.height + 4,
+    );
+    box = box.translate(world.labelShift(box.left, box.right), 0);
+    final shape = RRect.fromRectAndRadius(
+      box,
+      Radius.circular(p.style == AppStyle.paper ? box.height / 2 : 2),
+    );
+    final fill = switch (p.style) {
+      AppStyle.paper when fresh => const Color(0xFFF6D98A),
+      AppStyle.paper => p.dark ? const Color(0xFF2E343B) : const Color(0xFFFFFFFF),
+      _ => p.ground,
+    };
+    canvas.drawRRect(shape, Paint()..color = fill.withValues(alpha: 0.94));
+    canvas.drawRRect(
+      shape,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = switch (p.style) {
+          AppStyle.paper => fresh ? const Color(0xFFB8862A) : p.border,
+          AppStyle.ink => p.line!,
+          AppStyle.lab => fresh ? p.accent : p.border,
+        },
+    );
+    painter.paint(canvas, box.topLeft.translate(7, 2));
+  }
+
   /// "z" over each sleeping animal, drifting up.
   void _snores(Canvas canvas) {
     final style = labelStyle.copyWith(
       color: p.style == AppStyle.lab ? p.accent : const Color(0xFFDCE6F2),
       fontSize: (labelStyle.fontSize ?? 12) * 0.95,
     );
-    for (final duck in world.ducks) {
+    for (final duck in world.shownDucks) {
       if (!duck.asleep) continue;
       final s = duck.scale;
       final top = duck.position.translate(
@@ -1258,22 +1402,48 @@ class FarmCreaturesPainter extends CustomPainter {
   @override
   SemanticsBuilderCallback get semanticsBuilder =>
       (size) => [
-        for (final duck in world.ducks)
-          CustomPainterSemantics(
-            key: ValueKey('duck ${duck.id}'),
-            rect: Rect.fromCircle(
-              center: duck.centre,
-              radius: math.max(24, duck.animal.centre * duck.scale),
+        for (final duck in world.shownDucks)
+          if (duck.herd case final herd?)
+            CustomPainterSemantics(
+              key: ValueKey(herd.id),
+              rect: Rect.fromCircle(
+                center: duck.centre,
+                radius: math.max(24, duck.animal.centre * duck.scale + 8),
+              ).expandToInclude(world.herdLabelRect(herd)),
+              properties: SemanticsProperties(
+                label: '${herd.label}, herd of ${herd.size}, best ${duck.run.name}',
+                hint: 'Opens the group',
+                button: true,
+                textDirection: TextDirection.ltr,
+                onTap: () => onSelect(herd.id),
+              ),
+            )
+          else
+            CustomPainterSemantics(
+              key: ValueKey('duck ${duck.id}'),
+              rect: Rect.fromCircle(
+                center: duck.centre,
+                radius: math.max(24, duck.animal.centre * duck.scale),
+              ),
+              properties: SemanticsProperties(
+                label: farmSemanticsLabel(duck.run, animal: duck.animal),
+                button: true,
+                selected: duck.id == world.selectedId,
+                textDirection: TextDirection.ltr,
+                onTap: () => onSelect(duck.id),
+              ),
             ),
+        if (world.openGroup == null && world.eggsLeftOver > 0)
+          CustomPainterSemantics(
+            key: const ValueKey('more eggs'),
+            rect: Rect.fromCircle(center: world.leftOverSlot.translate(0, -10), radius: 20),
             properties: SemanticsProperties(
-              label: farmSemanticsLabel(duck.run, animal: duck.animal),
-              button: true,
-              selected: duck.id == world.selectedId,
+              label:
+                  '${world.eggsLeftOver} more runs training, queued or crashed, in the runs list',
               textDirection: TextDirection.ltr,
-              onTap: () => onSelect(duck.id),
             ),
           ),
-        for (final egg in world.eggs)
+        for (final egg in world.openGroup == null ? world.nestedEggs : const <FarmEgg>[])
           CustomPainterSemantics(
             key: ValueKey('egg ${egg.id}'),
             rect: Rect.fromCircle(center: egg.centre, radius: 22),

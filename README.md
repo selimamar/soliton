@@ -123,7 +123,14 @@ What it does:
   it fades to night after sunset (the animals sleep, the coop lamp comes
   on), and the season, from the date and hemisphere, brings rain, summer
   sun, falling leaves or snow. It can stay day or night instead (also in
-  its settings), and stands still with reduced motion.
+  its settings), and stands still with reduced motion. When the pasture
+  gets too full (around 25 animals on a phone), the biggest groups fold
+  into herds: by what the runs list is grouped by, else by project, led
+  by the group's best run (the list's metric, or validation loss) wearing
+  a rosette, with a label like "navier-stokes · 24". Runs that finished in
+  the last day stay out, marked "new", and the nest shows 8 eggs and a
+  count for the rest. Tap a herd or its label to see just that group, best
+  first; Back or Esc returns to the farm.
 - **Reproduce** (on the System tab): the git commit the run used (and which
   files had uncommitted changes), its command line and directory, the Slurm
   job script and the Python packages, with "Copy command to rerun". Compare

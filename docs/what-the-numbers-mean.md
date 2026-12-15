@@ -249,4 +249,8 @@ step training was at (not against time).
   run keeps 1,000 points per curve and the latest field and picture.
 - **Farm**: an animal grows with its model's parameter count, on a log
   scale: everything up to about 400k parameters is smallest, 400M and up
-  biggest.
+  biggest. The pasture holds about one animal per 70 × 70 points (at least
+  6); past that, the biggest groups fold into herds, except runs that
+  finished in the last 24 hours. A herd's leader is its best run by the
+  runs list's metric (validation loss when the list is ordered by newest);
+  its label counts every run in the group. The nest shows 8 eggs at most.

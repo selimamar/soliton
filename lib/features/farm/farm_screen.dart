@@ -14,6 +14,7 @@ import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/sparkline.dart';
 import '../../shared/widgets/stat_tile.dart';
 import '../../shared/widgets/status_chip.dart';
+import '../runs_list/run_groups.dart';
 import 'farm_painter.dart';
 import 'farm_palette.dart';
 import 'farm_settings.dart';
@@ -32,6 +33,12 @@ import 'farm_world.dart';
 /// season sets its colours and weather.
 ///
 /// With reduced motion (or a screen reader) the ducks stand still in rows.
+///
+/// When the pasture gets too full, the biggest groups (what the runs list
+/// is grouped by, else project) fold into herds: the group's best run
+/// leads, wearing a rosette, with a few faded animals behind and a label
+/// such as "navier-stokes · 24". Runs finished in the last day stay out
+/// on their own. Tapping a herd opens just that group, best first.
 ///
 /// Works the way each platform expects: a tap gives a light haptic tick on
 /// phones; Back (Android's gesture or button) and Esc (desktop keyboards)
@@ -88,7 +95,44 @@ class _FarmScreenState extends ConsumerState<FarmScreen> with SingleTickerProvid
 
   void _select(String? id) {
     if (id != null && id != _world.selectedId) HapticFeedback.selectionClick();
+    if (id != null && id.startsWith(FarmHerd.herdPrefix)) {
+      setState(() => _world.openHerd(id.substring(FarmHerd.herdPrefix.length)));
+      return;
+    }
     setState(() => _world.select(id));
+  }
+
+  /// Back and Esc: close the sheet first, then an opened herd.
+  void _back() {
+    if (_world.selectedId != null) {
+      _select(null);
+    } else if (_world.openGroup != null) {
+      setState(() => _world.openHerd(null));
+    }
+  }
+
+  /// Which group each finished run is in, and its rank there, by what the
+  /// runs list is grouped and ordered by.
+  (Map<String, String>, Map<String, int>) _groups(List<Run> runs) {
+    final grouping = ref.watch(runGroupingProvider);
+    final order = ref.watch(runOrderProvider);
+    final by = grouping == RunGrouping.none ? RunGrouping.project : grouping;
+    final rankBy = order.metric == null ? RunOrder.valLoss : order;
+    final logged = ref.watch(latestMetricsProvider(rankBy.metric!)).value ?? const {};
+    final finished = [
+      for (final run in runs)
+        if (run.status == RunStatus.finished) run,
+    ];
+    final groups = <String, String>{};
+    final ranks = <String, int>{};
+    for (final group in groupRuns(finished, by)) {
+      for (final (run, score) in rankRuns(group.runs, rankBy, logged)) {
+        if (groups.containsKey(run.id)) continue;
+        groups[run.id] = group.label;
+        if (score.rank case final rank?) ranks[run.id] = rank;
+      }
+    }
+    return (groups, ranks);
   }
 
   void _hover(Offset position) {
@@ -98,17 +142,14 @@ class _FarmScreenState extends ConsumerState<FarmScreen> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) => PopScope(
-    // With a run's sheet up, Back closes the sheet rather than the farm.
-    canPop: _world.selectedId == null,
+    // With a run's sheet up or a herd open, Back closes that rather than
+    // the farm.
+    canPop: _world.selectedId == null && _world.openGroup == null,
     onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _select(null);
+      if (!didPop) _back();
     },
     child: CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_world.selectedId != null) _select(null);
-        },
-      },
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
       child: Focus(autofocus: true, child: _scaffold()),
     ),
   );
@@ -162,6 +203,8 @@ class _FarmScreenState extends ConsumerState<FarmScreen> with SingleTickerProvid
         color: palette.accent,
       ),
     };
+    final (groups, ranks) = _groups(runs);
+    final now = ref.watch(clockProvider);
     final selected = runs.where((r) => r.id == _world.selectedId).firstOrNull;
     final duckIndex = _world.ducks.indexWhere((d) => d.id == selected?.id);
 
@@ -182,6 +225,7 @@ class _FarmScreenState extends ConsumerState<FarmScreen> with SingleTickerProvid
                       )
                       ..setAnimals(animals)
                       ..sync(runs)
+                      ..setGroups(groups, ranks, now)
                       ..setSky(sky);
                     return MouseRegion(
                       cursor: _overRun ? SystemMouseCursors.click : MouseCursor.defer,
@@ -220,6 +264,17 @@ class _FarmScreenState extends ConsumerState<FarmScreen> with SingleTickerProvid
                   },
                 ),
               ),
+              if (_world.openGroup case final group?)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: _HerdBar(
+                    label: group,
+                    count: _world.openMembers.length,
+                    onBack: () => setState(() => _world.openHerd(null)),
+                  ),
+                ),
               Positioned(
                 left: 0,
                 right: 0,
@@ -253,6 +308,53 @@ class _FarmScreenState extends ConsumerState<FarmScreen> with SingleTickerProvid
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Over an opened herd: the way back to the whole farm, and which group
+/// this is, e.g. "‹ Farm · navier-stokes · 24".
+class _HerdBar extends StatelessWidget {
+  const _HerdBar({required this.label, required this.count, required this.onBack});
+
+  final String label;
+  final int count;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final style = AppTheme.styleOf(context);
+    final text = theme.textTheme.titleSmall?.copyWith(
+      fontFamily: style == AppStyle.lab ? AppTheme.monoFontOf(context) : null,
+    );
+    return Material(
+      color: scheme.surface.withValues(alpha: 0.92),
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          children: [
+            TextButton.icon(
+              onPressed: onBack,
+              icon: const Icon(Icons.chevron_left),
+              label: Text(style == AppStyle.lab ? 'FARM' : 'Farm'),
+            ),
+            Text('·', style: text?.copyWith(color: scheme.onSurfaceVariant)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '$label · $count',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                semanticsLabel: '$label, $count runs, best first',
+                style: text,
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -350,7 +350,10 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
   your FNOs, say) from the farm's settings button (the tune icon at the
   top of the farm; these settings are only there, not in Settings). The
   farm follows the clock and the seasons; set your hemisphere there, or
-  keep it always day or always night.
+  keep it always day or always night. When there are too many animals to
+  fit, each big group (a project, or what the runs list is grouped by)
+  folds into a herd led by its best run; tap the herd to see the whole
+  group. Runs finished in the last day stay out on their own, marked new.
 - **Sweeps**: the grid button on the runs list shows a project's runs over
   two hyperparameters, or one metric against another.
 - **Delete** runs, simulations or datasets from their page, or several at
