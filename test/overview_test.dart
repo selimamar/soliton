@@ -610,6 +610,81 @@ void main() {
       await tester.pump();
       expect(find.bySemanticsLabel('No runs started in 2025.'), findsOneWidget);
     });
+
+    group('a busy day', () {
+      // [count] runs on Tuesday, December 8, newest first: sweep-00 latest.
+      List<Run> day(int count) => [
+        for (var i = 0; i < count; i++)
+          at('lr-sweep-seed-${'$i'.padLeft(2, '0')}', DateTime(2026, 12, 8, 23, 59 - i)),
+      ];
+
+      // A phone-sized screen, the Overview's outer scroll view around it.
+      Future<void> pumpDay(WidgetTester tester, List<Run> runs) async {
+        tester.view.physicalSize = const Size(360, 720);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: RunCalendar(runs: runs, now: wednesday, onOpen: (_) {}),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('8').first);
+        await tester.pump();
+      }
+
+      testWidgets('many runs: the first 12, then Show all opens and folds them', (tester) async {
+        await pumpDay(tester, day(40));
+        expect(find.text('Tuesday, Dec 8 · 40 runs'), findsOneWidget);
+        expect(find.text('lr-sweep-seed-00'), findsOneWidget);
+        expect(find.text('lr-sweep-seed-11'), findsOneWidget);
+        expect(find.text('lr-sweep-seed-12'), findsNothing);
+        expect(find.text('lr-sweep-seed-39'), findsNothing);
+
+        await tester.ensureVisible(find.text('Show all 40 runs'));
+        await tester.tap(find.text('Show all 40 runs'));
+        await tester.pump();
+        expect(find.text('lr-sweep-seed-39'), findsOneWidget);
+        expect(find.text('Show all 40 runs'), findsNothing);
+
+        // Folding from the bottom of the long list brings the day back in view.
+        await tester.ensureVisible(find.text('Show fewer'));
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(find.text('Tuesday, Dec 8 · 40 runs')).dy, lessThan(0));
+        await tester.tap(find.text('Show fewer'));
+        await tester.pumpAndSettle();
+        expect(find.text('lr-sweep-seed-12'), findsNothing);
+        expect(find.text('Show all 40 runs'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('Tuesday, Dec 8 · 40 runs')).dy,
+          greaterThanOrEqualTo(0),
+        );
+
+        // Another day starts folded again.
+        await tester.tap(find.text('Show all 40 runs'));
+        await tester.pump();
+        await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 5000));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('9').first);
+        await tester.pump();
+        await tester.tap(find.text('8').first);
+        await tester.pump();
+        expect(find.text('lr-sweep-seed-12'), findsNothing);
+      });
+
+      testWidgets('a few runs: all shown, no button', (tester) async {
+        await pumpDay(tester, day(16));
+        expect(find.text('Tuesday, Dec 8 · 16 runs'), findsOneWidget);
+        for (var i = 0; i < 16; i++) {
+          expect(find.text('lr-sweep-seed-${'$i'.padLeft(2, '0')}'), findsOneWidget);
+        }
+        expect(find.textContaining('Show all'), findsNothing);
+        expect(find.text('Show fewer'), findsNothing);
+      });
+    });
   });
 
   test('YearHeatmapLayout: a column per week, only the year\'s own days', () {

@@ -310,7 +310,8 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
   an hour of a job on CPUs), then a calendar of the runs you started: a week as
   seven squares, a month as a grid of them, or a year as one heatmap (a
   column per week), each day darker the more runs started. Tap a day to
-  list its runs; the arrows page back and forth and Today comes back.
+  list its runs (a busy day shows its first dozen, and **Show all** lists
+  the rest); the arrows page back and forth and Today comes back.
   Under a week, **Your week** (under a month, **Your month**) gives its
   compute hours on one line; tap it open for the run that set a
   project's best new result, the project that took the most compute,

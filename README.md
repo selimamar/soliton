@@ -217,7 +217,8 @@ What it does:
   GPU, or per job on CPUs), the rough cost and
   crashes; a calendar of the runs you started, a week or a month as
   squares or a year as one heatmap, darker the more runs started (tap a
-  day for its runs), and under a week or a month its recap, which taps
+  day for its runs; a busy day shows its first dozen, and **Show all**
+  lists the rest), and under a week or a month its recap, which taps
   open (compute hours, the best new result, the biggest spender, what
   crashes cost) and can be shared as an image. The lab clock: a 24-hour
   dial of when you start runs and how many crash, which points out hours

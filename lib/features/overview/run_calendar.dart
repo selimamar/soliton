@@ -689,8 +689,10 @@ class _YearPainter extends CustomPainter {
       old.scheme != scheme;
 }
 
-/// The runs that started on the picked day, as chips that open them.
-class _DayRuns extends StatelessWidget {
+/// The runs that started on the picked day, as chips that open them. A busy
+/// day shows its first [_collapsedRuns] and a button to show the rest, so the
+/// page below stays in reach; a day of up to [_collapseAbove] shows them all.
+class _DayRuns extends StatefulWidget {
   const _DayRuns({required this.day, required this.runs, required this.onOpen});
 
   final DateTime? day;
@@ -698,24 +700,75 @@ class _DayRuns extends StatelessWidget {
   final void Function(Run run) onOpen;
 
   @override
+  State<_DayRuns> createState() => _DayRunsState();
+}
+
+/// A day with more runs than this starts folded to [_collapsedRuns].
+const _collapseAbove = 16;
+
+/// How many runs a folded busy day shows.
+const _collapsedRuns = 12;
+
+class _DayRunsState extends State<_DayRuns> {
+  /// Whether a busy day shows all its runs.
+  bool _all = false;
+  final _heading = GlobalKey();
+
+  @override
+  void didUpdateWidget(_DayRuns old) {
+    super.didUpdateWidget(old);
+    if (old.day != widget.day) _all = false;
+  }
+
+  void _fold() {
+    setState(() => _all = false);
+    // The list shrinks under the reader: bring the day's heading back into
+    // view if it had scrolled off the top.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final heading = _heading.currentContext;
+      if (heading != null && heading.mounted) {
+        Scrollable.ensureVisible(
+          heading,
+          duration: const Duration(milliseconds: 200),
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        );
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final day = this.day;
+    final day = widget.day;
     if (day == null) return Text('Tap a day to see its runs.', style: muted);
+    final runs = widget.runs;
+    final long = runs != null && runs.length > _collapseAbove;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           '${_weekdayNames[day.weekday - 1]}, ${_short(_monthNames[day.month - 1])} '
           '${day.day} · ${_count(runs?.length ?? 0)}',
+          key: _heading,
           style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
-        if (runs case final runs?)
-          _RunChips(runs: runs, onOpen: onOpen)
+        if (runs == null)
+          Text('No runs started that day.', style: muted)
         else
-          Text('No runs started that day.', style: muted),
+          _RunChips(
+            runs: long && !_all ? runs.take(_collapsedRuns).toList() : runs,
+            onOpen: widget.onOpen,
+          ),
+        if (long) ...[
+          const SizedBox(height: 4),
+          TextButton.icon(
+            onPressed: _all ? _fold : () => setState(() => _all = true),
+            icon: Icon(_all ? Icons.expand_less : Icons.expand_more),
+            label: Text(_all ? 'Show fewer' : 'Show all ${runs.length} runs'),
+          ),
+        ],
       ],
     );
   }
