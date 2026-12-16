@@ -73,6 +73,14 @@ size and each run's share (`GET /api/storage`), and keeps it in check:
   summary its latest step only. It looks the same in the app; `soliton.runs()` gets
   those 1,000 points instead of every one. It can't be undone. A live or
   queued run is refused (409).
+- **Delete** old runs at once (`POST /api/storage/delete` with
+  `{"runIds": [...]}`, the app's "Delete old runs"): the given runs and
+  everything they logged go in one transaction. A run that is live or
+  queued by then is kept, and an unknown id passed over; both count as
+  `skipped`. The app picks the runs (the oldest N, or those that ended
+  before a date) and names them before asking. An older server answers
+  404, and the app then deletes the runs one at a time
+  (`DELETE /api/runs/{id}`).
 - **Give back** the space (`POST /api/storage/compact`): deleted and thinned
   data leaves free space inside the database file, which new data reuses,
   but the file only shrinks when SQLite rewrites it (VACUUM). Uploads wait
@@ -324,6 +332,7 @@ clients that accept it (backup downloads excepted).
 | `GET /api/storage` | The database's size (`engine`, `bytes`, `free`: what a compact would give back) and each run's estimated `bytes`, `points`, `layerPoints`, `snapshots` and `thinnedAt`, largest first |
 | `POST /api/runs/{id}/thin?maxPoints=1000` | Thins out an ended run (see Storage): `{run, freed}`; 409 for a live or queued run |
 | `POST /api/storage/thin?olderThanDays=30` | Thins every run that ended longer ago: `{thinned, freed}` |
+| `POST /api/storage/delete` | Deletes the runs in `{"runIds": [...]}` (1 to 10,000) in one transaction (see Storage): `{deleted, freed, skipped}`; live and queued runs and unknown ids are skipped. Main token only |
 | `POST /api/storage/compact` | Gives freed space back to the disk (SQLite): the database's size `before` and `after` |
 | `GET /api/storage/backup` | A consistent copy of the whole SQLite database, as a file (`application/vnd.sqlite3`, see Backups); main token only. 409 with the reason for PostgreSQL, a full disk, or while another backup is being made |
 | `GET /api/agent-tokens`, `POST /api/agent-tokens`, `DELETE /api/agent-tokens/{id}` | Agent tokens (above): list them (`id`, `name`, `provider`, `project`, `access`, `createdAt`, `lastUsedAt`), make one (`{name, provider, project, access}`; the answer has `token`, shown once), delete one. Main token only |

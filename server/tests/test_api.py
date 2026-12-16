@@ -1016,6 +1016,45 @@ def test_compacting_gives_space_back(client, database_url):
         assert reply["after"]["bytes"] < reply["before"]["bytes"]
 
 
+def test_deleting_old_runs_at_once(client, notifications):
+    big_run(client, "old-1", steps=10)
+    big_run(client, "old-2", steps=10, status="crashed")
+    big_run(client, "kept", steps=10)
+    big_run(client, "running", steps=10, status=None)
+    queue_job(client)
+    client.put("/api/datasets/ns2d", json={"name": "ns2d"})
+    create_run(client, "fno-1", datasets=["ns2d"])
+    send(client, [{"type": "status", "status": "finished"}], run_id="fno-1")
+    before = {r["runId"]: r["bytes"] for r in client.get("/api/storage").json()["runs"]}
+    reply = client.post("/api/storage/delete", json={
+        "runIds": ["old-1", "old-2", "old-1", "fno-1", "running", "queued-555", "missing"]})
+    assert reply.status_code == 200, reply.text
+    body = reply.json()
+    assert body["deleted"] == 3
+    assert body["skipped"] == 3, "live, queued and unknown runs stay"
+    assert body["freed"] == before["old-1"] + before["old-2"] + before["fno-1"]
+    left = {r["id"] for r in client.get("/api/runs").json()}
+    assert left == {"kept", "running", "queued-555"}
+    assert client.get("/api/runs/old-1/metrics").status_code == 404
+    assert client.get("/api/datasets/ns2d").json()["usedBy"] == [], "who used it goes too"
+    deleted = {c.run_id for c in notifications if c.event == "deleted"}
+    assert deleted == {"old-1", "old-2", "fno-1"}
+    # The same id again: nothing left to delete.
+    assert client.post("/api/storage/delete", json={"runIds": ["old-1"]}).json() == {
+        "deleted": 0, "freed": 0, "skipped": 1}
+    create_run(client, "old-1")
+    assert client.get("/api/runs/old-1").json()["currentStep"] == 0, "starts afresh"
+
+
+def test_deleting_old_runs_checks_what_it_is_given(client):
+    for body in ({}, {"runIds": []}, {"runIds": ["../x"]},
+                 {"runIds": [f"r{i}" for i in range(10_001)]}):
+        assert client.post("/api/storage/delete", json=body).status_code == 422, body
+    unauthorized = client.post("/api/storage/delete", json={"runIds": ["x"]},
+                               headers={"Authorization": "Bearer wrong"})
+    assert unauthorized.status_code == 401
+
+
 def test_deleting_a_run_deletes_its_thinning(client):
     big_run(client, "big", steps=10)
     client.post("/api/runs/big/thin")
@@ -1238,6 +1277,7 @@ def test_a_job_token_can_only_add_runs_and_data(app, client):
             ("PATCH", "/api/runs/other"), ("DELETE", "/api/runs/other"),
             ("DELETE", "/api/datasets/ns2d"), ("GET", "/api/session"),
             ("POST", "/api/job-token"), ("DELETE", "/api/job-token"),
+            ("POST", "/api/storage/delete"),
         ]:
             response = job.request(method, path, json={"notes": "x"} if method == "PATCH" else None)
             assert response.status_code == 403, (method, path, response.status_code)

@@ -145,6 +145,15 @@ class RunNotesIn(_In):
     notes: Optional[Notes] = None
 
 
+DELETE_RUNS_MAX = 10_000  # Runs one bulk delete may name.
+
+
+class DeleteRunsIn(_In):
+    """The app's "Delete old runs": the runs it showed, by id."""
+
+    runIds: Annotated[list[DatasetId], Field(min_length=1, max_length=DELETE_RUNS_MAX)]
+
+
 class MetricsEvent(_In):
     type: Literal["metrics"]
     step: int = Field(ge=0)

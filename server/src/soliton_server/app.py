@@ -40,6 +40,7 @@ from .schemas import (
     BoardCardIn,
     BoardCardPatch,
     DatasetIn,
+    DeleteRunsIn,
     EventsIn,
     RunIn,
     RunNotesIn,
@@ -633,6 +634,15 @@ def create_app(
         count, freed, changes = store.thin_older(timedelta(days=olderThanDays), maxPoints)
         publish(changes)
         return {"thinned": count, "freed": freed}
+
+    @app.post("/api/storage/delete", dependencies=auth)
+    def delete_runs(body: DeleteRunsIn):
+        """Deletes the given runs at once (the app's "Delete old runs"), in
+        one transaction. Live and queued runs are kept, and ids it doesn't
+        know are passed over: both are counted as skipped."""
+        deleted, freed, skipped, changes = store.delete_runs(body.runIds)
+        publish(changes)
+        return {"deleted": deleted, "freed": freed, "skipped": skipped}
 
     @app.post("/api/storage/compact", dependencies=auth)
     async def compact():

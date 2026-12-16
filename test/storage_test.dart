@@ -121,6 +121,115 @@ void main() {
     expect(server.thinned, isEmpty);
   });
 
+  group('deleting old runs', () {
+    // Ended, oldest first: vit-small, cylinder-wake-re200 (a simulation),
+    // deeponet-darcy-jax, unet-seg, burgers-shock-fd (a simulation); and a
+    // live and a queued run, which never go.
+    setUp(() {
+      server = FakeServer(
+        runIds: const {
+          'resnet50-cifar',
+          'unet-seg',
+          'vit-small',
+          'deeponet-darcy-jax',
+          'queued-52340117',
+          'cylinder-wake-re200',
+          'burgers-shock-fd',
+        },
+      );
+    });
+
+    final dialog = find.byType(AlertDialog);
+    Finder inDialog(String text) =>
+        find.descendant(of: dialog, matching: find.textContaining(text));
+
+    Future<void> pickOldest(WidgetTester tester, int count) async {
+      await openStorage(tester);
+      await tester.tap(find.text('Delete old runs…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'How many'), '$count');
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the oldest go after naming them, and the lists refresh', (tester) async {
+      await pickOldest(tester, 2);
+      expect(inDialog('2 runs, taking 9 MB'), findsOneWidget);
+      await tester.tap(find.text('Review 2…'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete 2 runs?'), findsOneWidget);
+      expect(inDialog('from runs.example.com'), findsOneWidget);
+      expect(inDialog("This can't be undone"), findsOneWidget);
+      expect(inDialog('vit-small'), findsOneWidget);
+      expect(inDialog('deeponet-darcy-jax'), findsOneWidget);
+      expect(inDialog('unet-seg'), findsNothing);
+      await tester.tap(find.text('Delete 2 runs'));
+      await tester.pumpAndSettle();
+      expect(server.bulkDeletes, [
+        ['vit-small', 'deeponet-darcy-jax'],
+      ], reason: 'one request, oldest first');
+      expect(find.textContaining('2 runs deleted: about 9 MB freed'), findsOneWidget);
+      expect(find.text('vit-small'), findsNothing, reason: 'the storage report refreshed');
+      expect(find.text('unet-seg'), findsOneWidget);
+      routerOf(tester).go('/');
+      await tester.pumpAndSettle();
+      expect(find.text('vit-small'), findsNothing, reason: 'so did the runs list');
+      expect(find.text('deeponet-darcy-jax'), findsNothing);
+    });
+
+    testWidgets('live and queued runs never count; simulations only when asked', (tester) async {
+      await pickOldest(tester, 99);
+      expect(inDialog('3 runs, taking'), findsOneWidget, reason: 'the ended training runs');
+      await tester.tap(find.text('Simulations too'));
+      await tester.pumpAndSettle();
+      expect(inDialog('5 runs, taking'), findsOneWidget);
+      await tester.tap(find.text('Review 5…'));
+      await tester.pumpAndSettle();
+      expect(inDialog('(2 simulations)'), findsOneWidget);
+      expect(inDialog('resnet50-cifar'), findsNothing);
+      expect(inDialog('queued-52340117'), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(server.bulkDeletes, isEmpty, reason: 'cancelled');
+      expect(server.deletes, isEmpty);
+    });
+
+    testWidgets('by age, nothing ended long enough ago', (tester) async {
+      await openStorage(tester);
+      await tester.tap(find.text('Delete old runs…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ended before'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('30 days'));
+      await tester.pumpAndSettle();
+      expect(inDialog('No ended run matches.'), findsOneWidget);
+      final next = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Next'));
+      expect(next.onPressed, isNull);
+    });
+
+    testWidgets('a run the server keeps is counted as skipped', (tester) async {
+      server.keptOnDelete.add('vit-small');
+      await pickOldest(tester, 2);
+      await tester.tap(find.text('Review 2…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete 2 runs'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1 of 2 runs deleted (1 running again'), findsOneWidget);
+      expect(find.text('vit-small'), findsOneWidget);
+    });
+
+    testWidgets('an older server deletes them one at a time', (tester) async {
+      server.hasBulkDelete = false;
+      await pickOldest(tester, 2);
+      await tester.tap(find.text('Review 2…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete 2 runs'));
+      await tester.pumpAndSettle();
+      expect(server.deletes, ['runs/vit-small', 'runs/deeponet-darcy-jax']);
+      expect(find.textContaining('2 runs deleted.'), findsOneWidget);
+      expect(find.text('vit-small'), findsNothing);
+    });
+  });
+
   testWidgets('freed space is given back after asking', (tester) async {
     await openStorage(tester);
     await tester.tap(find.text('Give back 2.5 MB'));

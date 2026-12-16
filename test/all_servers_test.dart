@@ -119,6 +119,58 @@ void main() {
     expect(find.text('Overview'), findsOneWidget);
   });
 
+  testWidgets('All servers deletes old runs on the one server picked, and says which', (
+    tester,
+  ) async {
+    const list = ServerList(
+      servers: [lab, laptop],
+      currentId: ServerList.allId,
+      tokens: {'s1': 'secret', 's2': 'secret'},
+    );
+    await tester.pumpWidget(
+      buildApp(
+        store: MemorySettingsStore({
+          ServerList.serversKey: list.encodeServers(),
+          ServerList.currentKey: ServerList.allId,
+        }),
+        tokens: MemoryTokenStore(list.encodeTokens()),
+        overrides: [
+          apiClientFactoryProvider.overrideWithValue(
+            (connection) => connection.address == lab.address
+                ? labServer.clientFor(connection)
+                : laptopServer.clientFor(connection),
+          ),
+          liveSocketConnectorProvider.overrideWithValue(FakeLiveSockets().connect),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    routerOf(tester).go('/settings/storage');
+    await tester.pumpAndSettle();
+    expect(find.text('Lab'), findsOneWidget);
+    expect(find.text('Laptop'), findsOneWidget);
+    // Lab's card comes first; its only run is live.
+    await tester.tap(find.text('Delete old runs…').first);
+    await tester.pumpAndSettle();
+    expect(find.text('No ended run matches.'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Delete old runs…').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete old runs…').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review 1…'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1 run from Laptop'), findsOneWidget);
+    await tester.tap(find.text('Delete 1 run'));
+    await tester.pumpAndSettle();
+    expect(laptopServer.bulkDeletes, [
+      ['unet-seg'],
+    ]);
+    expect(labServer.bulkDeletes, isEmpty);
+    expect(find.textContaining('1 run deleted'), findsOneWidget);
+  });
+
   test('All servers is a choice once there are servers, and goes when they do', () {
     final container = ProviderContainer(
       overrides: [

@@ -57,6 +57,7 @@ def test_a_read_token_reads_but_changes_nothing(app, client):
         assert (me["access"], me["provider"], me["tokenId"]) == ("read", "anthropic", token["id"])
         assert agent.post("/api/runs/tiny-1/agent-notes", json={"text": "hi"}).status_code == 403
         assert agent.delete("/api/runs/tiny-1").status_code == 403
+        assert agent.post("/api/storage/delete", json={"runIds": ["tiny-1"]}).status_code == 403
         assert agent.patch("/api/runs/tiny-1", json={"tags": ["x"]}).status_code == 403
         assert agent.post("/api/runs/tiny-1/stop").status_code == 403
         assert agent.post("/api/agent-tokens", json={"name": "me too"}).status_code == 403

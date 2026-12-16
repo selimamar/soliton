@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,7 +50,7 @@ final storageProvider = FutureProvider.autoDispose.family<StorageReport, String>
 
 /// Settings → Storage: how much space each server's runs take, and thinning
 /// out old ones (each curve keeps as many points as the charts show, each
-/// field its latest snapshot) to keep it in check.
+/// field its latest snapshot) or deleting them to keep it in check.
 class StorageScreen extends ConsumerWidget {
   const StorageScreen({super.key});
 
@@ -68,7 +69,8 @@ class StorageScreen extends ConsumerWidget {
               'points per curve as its charts show, and the latest snapshot of each field and '
               'picture: it '
               'looks the same here, but soliton.runs() no longer gets every point, and older '
-              "snapshots are gone. It can't be undone.",
+              'snapshots are gone. Deleting old runs removes them and everything they logged. '
+              'Neither can be undone.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -153,6 +155,11 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
                 label: const Text('Thin old runs…'),
                 onPressed: _busy ? null : () => _thinOlder(report),
               ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                label: const Text('Delete old runs…'),
+                onPressed: _busy ? null : () => _deleteOld(report),
+              ),
               if (report.canCompact)
                 OutlinedButton.icon(
                   icon: const Icon(Icons.cleaning_services_outlined, size: 18),
@@ -228,6 +235,47 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
         count == 0
             ? 'Nothing to thin.'
             : '$count ${count == 1 ? 'run' : 'runs'} thinned: about ${formatBytes(freed)} freed.',
+      );
+    }
+  }
+
+  /// Deletes the runs picked in [_DeleteOldDialog] after naming them, in
+  /// one request to this server (older servers: one run at a time).
+  Future<void> _deleteOld(StorageReport report) async {
+    final now = ref.read(clockProvider);
+    final picked = await showDialog<List<RunStorage>>(
+      context: context,
+      builder: (_) => _DeleteOldDialog(report: report, now: now),
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    final count = '${picked.length} ${picked.length == 1 ? 'run' : 'runs'}';
+    final confirmed =
+        await showDialog<bool>(
+          context: context,
+          builder: (_) =>
+              _DeleteOldConfirmation(runs: picked, server: widget.server.name, now: now),
+        ) ??
+        false;
+    if (!confirmed || !mounted) return;
+    // Kept to refresh with even if the screen is left meanwhile.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final result = await _call((client) => client.deleteRuns([for (final r in picked) r.runId]));
+    // The run lists, the overview and the datasets (who used them) change.
+    container
+      ..invalidate(allRunsProvider)
+      ..invalidate(latestMetricsProvider)
+      ..invalidate(datasetsProvider)
+      ..invalidate(datasetProvider);
+    if (result case (:final deleted, :final freed)) {
+      final skipped = picked.length - deleted;
+      _say(
+        [
+              deleted == picked.length
+                  ? '$count deleted'
+                  : '$deleted of $count deleted ($skipped running again or already gone)',
+              if (freed != null && freed > 0) 'about ${formatBytes(freed)} freed',
+            ].join(': ') +
+            (report.engine == 'sqlite' ? '. "Give back" returns the space to the disk.' : '.'),
       );
     }
   }
@@ -571,6 +619,228 @@ class _ThinOlderDialogState extends State<_ThinOlderDialog> {
         TextButton(
           onPressed: matching.isEmpty ? null : () => Navigator.pop(context, _days),
           child: Text(matching.isEmpty ? 'Thin' : 'Thin ${matching.length}'),
+        ),
+      ],
+    );
+  }
+}
+
+/// What old runs go by: the N that started first, or every one that ended
+/// more than so many days ago.
+enum _DeleteBy { count, age }
+
+/// When a run started (when it ended, for a server that doesn't say), for
+/// putting the oldest first.
+DateTime _started(RunStorage run) =>
+    run.startedAt ?? run.endedAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+/// A day, with its year when it isn't this one: "Nov 15", "Mar 2, 2025".
+String _day(DateTime time, DateTime now) => time.toLocal().year == now.toLocal().year
+    ? formatShortDate(time)
+    : '${formatShortDate(time)}, ${time.toLocal().year}';
+
+/// Picks which old runs to delete: the oldest N, or those that ended more
+/// than some days ago; simulations only if asked. Running and queued runs
+/// never count. Pops the runs picked, oldest first.
+class _DeleteOldDialog extends StatefulWidget {
+  const _DeleteOldDialog({required this.report, required this.now});
+
+  final StorageReport report;
+  final DateTime now;
+
+  @override
+  State<_DeleteOldDialog> createState() => _DeleteOldDialogState();
+}
+
+class _DeleteOldDialogState extends State<_DeleteOldDialog> {
+  static const ages = [30, 90, 180, 365];
+  final _count = TextEditingController(text: '30');
+  var _by = _DeleteBy.count;
+  var _days = 90;
+  var _simulations = false;
+
+  @override
+  void dispose() {
+    _count.dispose();
+    super.dispose();
+  }
+
+  bool get _hasSimulations => widget.report.runs.any((r) => r.ended && r.simulation);
+
+  List<RunStorage> get _matching {
+    final ended = [
+      for (final run in widget.report.runs)
+        if (run.ended && (_simulations || !run.simulation)) run,
+    ]..sort((a, b) => _started(a).compareTo(_started(b)));
+    return switch (_by) {
+      _DeleteBy.count => ended.take(int.tryParse(_count.text) ?? 0).toList(),
+      _DeleteBy.age => [
+        for (final run in ended)
+          if (run.endedAt != null && widget.now.difference(run.endedAt!) > Duration(days: _days))
+            run,
+      ],
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matching = _matching;
+    final bytes = matching.fold(0, (sum, run) => sum + run.bytes);
+    final kind = _simulations ? 'runs and simulations' : 'runs';
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Delete old runs'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SegmentedButton<_DeleteBy>(
+            segments: const [
+              ButtonSegment(value: _DeleteBy.count, label: Text('The oldest')),
+              ButtonSegment(value: _DeleteBy.age, label: Text('Ended before')),
+            ],
+            selected: {_by},
+            showSelectedIcon: false,
+            onSelectionChanged: (picked) => setState(() => _by = picked.single),
+          ),
+          const SizedBox(height: 16),
+          if (_by == _DeleteBy.count)
+            TextField(
+              controller: _count,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(5),
+              ],
+              decoration: InputDecoration(
+                labelText: 'How many',
+                suffixText: kind,
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (_) => setState(() {}),
+            )
+          else ...[
+            const Text('Every run that ended more than:'),
+            const SizedBox(height: 8),
+            SegmentedButton<int>(
+              segments: [
+                for (final days in ages)
+                  ButtonSegment(
+                    value: days,
+                    label: Text(switch (days) {
+                      365 => '1 year',
+                      180 => '6 months',
+                      _ => '$days days',
+                    }),
+                  ),
+              ],
+              selected: {_days},
+              showSelectedIcon: false,
+              onSelectionChanged: (picked) => setState(() => _days = picked.single),
+            ),
+          ],
+          if (_hasSimulations)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('Simulations too'),
+              value: _simulations,
+              onChanged: (value) => setState(() => _simulations = value ?? false),
+            )
+          else
+            const SizedBox(height: 12),
+          Text(
+            matching.isEmpty
+                ? 'No ended run matches.'
+                : '${matching.length} ${matching.length == 1 ? 'run' : 'runs'}, taking '
+                      '${formatBytes(bytes)}, started ${_day(_started(matching.first), widget.now)}'
+                      '${matching.length == 1 ? '' : ' to ${_day(_started(matching.last), widget.now)}'}. '
+                      'Running and queued runs are never deleted.',
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(
+          onPressed: matching.isEmpty ? null : () => Navigator.pop(context, matching),
+          child: Text(matching.isEmpty ? 'Next' : 'Review ${matching.length}…'),
+        ),
+      ],
+    );
+  }
+}
+
+/// The last word before deleting: how many runs, which ones (oldest first),
+/// from which server, and that it can't be undone.
+class _DeleteOldConfirmation extends StatelessWidget {
+  const _DeleteOldConfirmation({required this.runs, required this.server, required this.now});
+
+  /// Oldest first.
+  final List<RunStorage> runs;
+  final String server;
+  final DateTime now;
+
+  /// Runs named one by one; past that, the oldest and newest few.
+  static const listed = 12;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final count = '${runs.length} ${runs.length == 1 ? 'run' : 'runs'}';
+    final bytes = runs.fold(0, (sum, run) => sum + run.bytes);
+    final simulations = runs.where((r) => r.simulation).length;
+    Widget line(RunStorage run) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(run.name, overflow: TextOverflow.ellipsis),
+          Text(
+            [
+              if (run.simulation) 'simulation',
+              'started ${_day(_started(run), now)}',
+              formatBytes(run.bytes),
+            ].join(' · '),
+            style: muted,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+    final half = listed ~/ 2;
+    return AlertDialog(
+      scrollable: true,
+      title: Text('Delete $count?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '$count from $server'
+            '${simulations > 0 ? ' ($simulations ${simulations == 1 ? 'simulation' : 'simulations'})' : ''}, '
+            'taking ${formatBytes(bytes)}, go with everything they logged: curves, snapshots, '
+            "pictures, output, tags and notes. This can't be undone.",
+          ),
+          const SizedBox(height: 12),
+          if (runs.length <= listed)
+            for (final run in runs) line(run)
+          else ...[
+            for (final run in runs.take(half)) line(run),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text('… and ${runs.length - 2 * half} more …', style: muted),
+            ),
+            for (final run in runs.skip(runs.length - half)) line(run),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+          onPressed: () => Navigator.pop(context, true),
+          child: Text('Delete $count'),
         ),
       ],
     );

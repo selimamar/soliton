@@ -726,17 +726,41 @@ class Store:
                 RunOutputRow.run_id == run_id, RunOutputRow.number <= last - OUTPUT_KEPT
             ))
 
+    # Everything kept per run, deleted with it.
+    _RUN_TABLES = (MetricPointRow, LayerPointRow, LayerRow, FieldRow, RunItemRow,
+                   RunNotesRow, RunSystemRow, RunSimulationRow, DatasetUseRow,
+                   RunOutputRow, RunResumeRow, RunStopRow, RunJobRow, RunKeyRow,
+                   RunHealthRow, RunThinRow, ImageRow, RunAgentNoteRow)
+
     def delete_run(self, run_id: str) -> Change:
         with self._sessions.begin() as session:
             row = self._find(session, run_id)
             change = _change(row, "deleted")
-            for table in (MetricPointRow, LayerPointRow, LayerRow, FieldRow, RunItemRow,
-                          RunNotesRow, RunSystemRow, RunSimulationRow, DatasetUseRow,
-                          RunOutputRow, RunResumeRow, RunStopRow, RunJobRow, RunKeyRow,
-                          RunHealthRow, RunThinRow, ImageRow, RunAgentNoteRow):
+            for table in self._RUN_TABLES:
                 session.execute(delete(table).where(table.run_id == run_id))
             session.delete(row)
             return change
+
+    def delete_runs(self, run_ids: Sequence[str]) -> tuple[int, int, int, list[Change]]:
+        """Deletes the runs that ended among [run_ids], all in one
+        transaction. Live and queued runs are kept (one may have been
+        continued since the app asked), and unknown ids passed over.
+        Returns how many went, about how many bytes that freed, how many
+        were skipped, and the changes."""
+        wanted = list(dict.fromkeys(run_ids))
+        with self._sessions.begin() as session:
+            rows = [row for chunk in self._in_chunks(wanted)
+                    for row in session.scalars(select(RunRow).where(RunRow.id.in_(chunk)))]
+            ended = [row for row in rows if row.status in ("finished", "crashed")]
+            ids = [row.id for row in ended]
+            sizes = self._run_sizes(session) if ids else {}
+            freed = sum(sizes.get(run_id, {}).get("bytes", 0) for run_id in ids)
+            changes = [_change(row, "deleted") for row in ended]
+            for chunk in self._in_chunks(ids):
+                for table in self._RUN_TABLES:
+                    session.execute(delete(table).where(table.run_id.in_(chunk)))
+                session.execute(delete(RunRow).where(RunRow.id.in_(chunk)))
+        return len(ids), freed, len(wanted) - len(ids), changes
 
     # Storage --------------------------------------------------------------
 

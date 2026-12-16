@@ -274,6 +274,12 @@ What it does:
   takes a fraction of the space. **Give back** the freed space to the disk
   (SQLite). The server can also thin runs by itself
   (`SOLITON_THIN_AFTER_DAYS`). A thinned run says so on its Overview.
+  **Delete old runs** to free more: the oldest N (say 30), or every run
+  that ended more than a month, three months, six months or a year ago,
+  simulations only if you tick them. Running and queued runs never go.
+  The app names how many and which (oldest and newest) before deleting
+  them in one go; it can't be undone. With "All servers", each server has
+  its own card and buttons.
   **Download a backup** of the whole database (to Downloads on a Mac, the
   share sheet on an iPhone, Android's "Save to…" screen), or make one on the server with
   `soliton-server --backup <folder>`, safe while it runs
@@ -485,8 +491,8 @@ first start and deletes the old copy. Disconnecting deletes it everywhere.
     an alert when a queued job starts~~
 12. ~~Reading runs back into Python for analysis and figures
     (`soliton.runs(...)`: settings, full-resolution metrics, summary tables)~~
-13. ~~Storage: each run's share of the database, thinning old runs, giving
-    the space back~~
+13. ~~Storage: each run's share of the database, thinning or deleting old
+    runs, giving the space back~~
 14. ~~Logging pictures the job draws (`run.log_image`)~~
 15. ~~Backing up the server's data (`soliton-server --backup`, Download a
     backup)~~

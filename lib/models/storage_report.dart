@@ -50,6 +50,7 @@ class RunStorage {
     required this.name,
     this.project = '',
     required this.status,
+    this.startedAt,
     this.endedAt,
     required this.bytes,
     this.points = 0,
@@ -66,6 +67,7 @@ class RunStorage {
     name: json['name'] as String? ?? json['runId']! as String,
     project: json['project'] as String? ?? '',
     status: RunStatus.values.asNameMap()[json['status']] ?? RunStatus.finished,
+    startedAt: _time(json['startedAt']),
     endedAt: _time(json['endedAt']),
     bytes: (json['bytes'] as num?)?.toInt() ?? 0,
     points: (json['points'] as num?)?.toInt() ?? 0,
@@ -81,6 +83,7 @@ class RunStorage {
   final String name;
   final String project;
   final RunStatus status;
+  final DateTime? startedAt;
   final DateTime? endedAt;
   final int bytes;
 

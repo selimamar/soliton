@@ -48,6 +48,13 @@ class FakeServer {
 
   /// The paths it was asked to delete (DELETE requests), e.g. `runs/x`.
   final deletes = <String>[];
+
+  /// The run ids of each bulk delete (`POST storage/delete`); false: a
+  /// server from before it (404). Runs in [keptOnDelete] are skipped, as
+  /// the server skips a run that is live again by then.
+  final bulkDeletes = <List<String>>[];
+  var hasBulkDelete = true;
+  final keptOnDelete = <String>{};
   final _deleted = <String>{};
 
   /// Its board's cards, by id, as the server sends them; false: a server
@@ -125,6 +132,23 @@ class FakeServer {
               }
             }
             return _json({'thinned': count, 'freed': count * 4200000});
+          case ['storage', 'delete'] when hasBulkDelete:
+            final ids = [
+              for (final id in (jsonDecode(request.body) as Map)['runIds'] as List) id as String,
+            ];
+            bulkDeletes.add(ids);
+            var (deleted, freed) = (0, 0);
+            for (final run in await _data.fetchRuns()) {
+              if (ids.contains(run.id) &&
+                  runIds.contains(run.id) &&
+                  run.endedAt != null &&
+                  !keptOnDelete.contains(run.id) &&
+                  _deleted.add(run.id)) {
+                deleted++;
+                freed += thinned.contains(run.id) ? 300000 : 4500000;
+              }
+            }
+            return _json({'deleted': deleted, 'freed': freed, 'skipped': ids.length - deleted});
           case ['storage', 'compact']:
             compacted++;
             return _json({
@@ -177,6 +201,7 @@ class FakeServer {
                   'name': run.name,
                   'project': run.project,
                   'status': run.status.name,
+                  'startedAt': run.startedAt.toIso8601String(),
                   'endedAt': run.endedAt?.toIso8601String(),
                   'bytes': thinned.contains(run.id) ? 300000 : 4500000,
                   'points': thinned.contains(run.id) ? 1000 : 45000,

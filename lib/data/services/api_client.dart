@@ -209,6 +209,27 @@ class ApiClient {
     throw const ServerErrorException(200);
   }
 
+  /// Deletes these runs at once (`POST /api/storage/delete`, in one
+  /// transaction): the server keeps any that is live or queued by now.
+  /// Returns how many went and about how many bytes that freed (null when
+  /// not known). A server from before the endpoint (404) gets them one at
+  /// a time instead (`DELETE /api/runs/<id>`), stopping at the first error.
+  Future<({int deleted, int? freed})> deleteRuns(List<String> runIds) async {
+    if (runIds.isEmpty) return (deleted: 0, freed: 0);
+    try {
+      final reply = await postJson('/storage/delete', body: {'runIds': runIds});
+      if (reply case {'deleted': final num deleted, 'freed': final num freed}) {
+        return (deleted: deleted.toInt(), freed: freed.toInt());
+      }
+      throw const ServerErrorException(200);
+    } on NotFoundException {
+      for (final id in runIds) {
+        await delete('/runs/${Uri.encodeComponent(id)}');
+      }
+      return (deleted: runIds.length, freed: null);
+    }
+  }
+
   /// Gives freed space back to the disk (SQLite); returns the database's
   /// size before and after.
   Future<(int?, int?)> compact() async {

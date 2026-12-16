@@ -140,3 +140,9 @@ Asked to back up the runs, use `soliton-server --backup <folder>` on the
 server's machine (safe while the server runs, never overwrites a file), or
 point the user to Settings → Storage → Download a backup; never `cp` the
 live `soliton.db`, and keep the copy private (it holds everything logged).
+
+Asked to free space on the server, point the user to Settings → Storage:
+thin old runs (each curve keeps 1,000 points), or **Delete old runs** (the
+oldest N, or those that ended before a date; simulations only if they
+tick it; running and queued runs never go), then "Give back". Deleting
+can't be undone: don't delete runs yourself (an agent token can't).

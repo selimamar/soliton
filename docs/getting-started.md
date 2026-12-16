@@ -362,7 +362,10 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
 - **Keep storage in check**: Settings → Storage shows how much space each
   run takes on the server. Thin out old ended runs there: they look the same
   in the app (each curve keeps 1,000 points, each field its latest snapshot)
-  but take a fraction of the space. Then "Give back" returns it to the disk.
+  but take a fraction of the space. Or **Delete old runs**: the oldest 30,
+  say, or those that ended more than a few months ago (simulations only if
+  you tick them; running and queued runs never go). The app lists them
+  first, and it can't be undone. Then "Give back" returns the space to the disk.
 - **Back up the server**: every run lives in its one database. Settings →
   Storage → **Download a backup** saves a copy (Downloads on a Mac, the
   share sheet on an iPhone, "Save to…" on Android); on the server's machine,
