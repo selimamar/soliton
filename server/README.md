@@ -85,7 +85,13 @@ size and each run's share (`GET /api/storage`), and keeps it in check:
   data leaves free space inside the database file, which new data reuses,
   but the file only shrinks when SQLite rewrites it (VACUUM). Uploads wait
   while it runs, a minute or so on a large database. PostgreSQL reuses freed
-  space by itself, so there is nothing to do there.
+  space for new data but keeps it, and hosts like Heroku count it against
+  the plan: there it runs `VACUUM (FULL, ANALYZE)` on each of Soliton's
+  tables (uploads to a table wait while it is rewritten, seconds for most; a
+  table it can't lock within 15 seconds is left for next time). The free
+  space `GET /api/storage` reports is then an estimate from PostgreSQL's
+  statistics (nothing is scanned), leaning low; the app offers Give back
+  once it is a tenth of the database or more.
 
 ## Backups
 
@@ -329,11 +335,11 @@ clients that accept it (backup downloads excepted).
 | `GET /api/metrics/latest?names=val/rel_l2,perf/inference_s` | For sweeps: `{run id: {metric: {latest, min}}}`, up to 20 names |
 | `GET /api/runs/{id}/metrics/points?name=train/loss&after=-1&limit=10000` | Every value of one metric, not downsampled, a page at a time (up to 50,000): `{name, steps, values, next}`; pass `next` as `after` for the next page (`null` on the last). For `soliton.runs()` |
 | `GET /api/runs/{id}/metrics/summary` | Each metric the run logged: `count`, `first`, `final` (with steps) and its finite `min` and `max` with their steps |
-| `GET /api/storage` | The database's size (`engine`, `bytes`, `free`: what a compact would give back) and each run's estimated `bytes`, `points`, `layerPoints`, `snapshots` and `thinnedAt`, largest first |
+| `GET /api/storage` | The database's size (`engine`, `bytes`, `free`: about what a compact would give back, estimated on PostgreSQL) and each run's estimated `bytes`, `points`, `layerPoints`, `snapshots` and `thinnedAt`, largest first |
 | `POST /api/runs/{id}/thin?maxPoints=1000` | Thins out an ended run (see Storage): `{run, freed}`; 409 for a live or queued run |
 | `POST /api/storage/thin?olderThanDays=30` | Thins every run that ended longer ago: `{thinned, freed}` |
 | `POST /api/storage/delete` | Deletes the runs in `{"runIds": [...]}` (1 to 10,000) in one transaction (see Storage): `{deleted, freed, skipped}`; live and queued runs and unknown ids are skipped. Main token only |
-| `POST /api/storage/compact` | Gives freed space back to the disk (SQLite): the database's size `before` and `after` |
+| `POST /api/storage/compact` | Gives freed space back to the disk (SQLite's VACUUM, or VACUUM FULL of each table on PostgreSQL): the database's size `before` and `after` |
 | `GET /api/storage/backup` | A consistent copy of the whole SQLite database, as a file (`application/vnd.sqlite3`, see Backups); main token only. 409 with the reason for PostgreSQL, a full disk, or while another backup is being made |
 | `GET /api/agent-tokens`, `POST /api/agent-tokens`, `DELETE /api/agent-tokens/{id}` | Agent tokens (above): list them (`id`, `name`, `provider`, `project`, `access`, `createdAt`, `lastUsedAt`), make one (`{name, provider, project, access}`; the answer has `token`, shown once), delete one. Main token only |
 | `GET /api/agents/me` | Who the token is: `access` (`main`, `read` or `agent`), `tokenId`, `name`, `provider`, `project` |

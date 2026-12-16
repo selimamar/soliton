@@ -31,7 +31,8 @@ class StorageReport {
   /// The database's size on disk; null if the server can't tell.
   final int? bytes;
 
-  /// Space a compact would give back to the disk (SQLite only).
+  /// About how much space a compact would give back to the disk: exact on
+  /// SQLite, an estimate on PostgreSQL (null from servers too old to say).
   final int? free;
 
   /// Largest first.
@@ -40,7 +41,13 @@ class StorageReport {
   /// Points per curve a thinned run keeps.
   final int thinPoints;
 
-  bool get canCompact => engine == 'sqlite' && (free ?? 0) > 0;
+  /// Whether "Give back" is worth offering. PostgreSQL's estimate always
+  /// finds a little slack, so only a real share of the database counts.
+  bool get canCompact => switch ((engine, free, bytes)) {
+    ('sqlite', final free?, _) => free > 0,
+    (_, final free?, final bytes?) => free >= 10 * 1000 * 1000 && free >= bytes / 10,
+    _ => false,
+  };
 }
 
 /// One run's share of the database: an estimate from what it stores.

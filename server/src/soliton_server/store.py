@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import math
 import os
 from collections import defaultdict
@@ -16,10 +17,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import Text, cast, delete, func, select
+from sqlalchemy import Text, cast, delete, func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .db import (
+    Base,
     BoardCardRow,
     RunAgentNoteRow,
     DatasetRow,
@@ -65,6 +68,8 @@ TRAIN_LOSS = "train/loss"
 SIM_TIME = "sim/t"  # A simulation's simulated time, logged as a metric.
 LOSS_PREVIEW_POINTS = 60
 _CHUNK = 500  # Rows per INSERT statement.
+# How long a compact waits to lock each PostgreSQL table before skipping it.
+COMPACT_LOCK_WAIT = "15s"
 # A job that waited at least this long in the queue gets a "job-started"
 # alert (one queued with `soliton sbatch` always does).
 QUEUE_WAIT_ALERT = timedelta(minutes=10)
@@ -176,6 +181,52 @@ def iso(value: datetime | None) -> str | None:
     if value is None:
         return None
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+log = logging.getLogger(__name__)
+
+# About how much space PostgreSQL holds on to inside Soliton's tables
+# (deleted and thinned rows leave room it reuses but doesn't give back,
+# which hosts like Heroku still count): each table, index and TOAST table's
+# size against what its rows need, from the planner's statistics (row
+# counts, column widths) so nothing is scanned. Leans low: an index or a
+# table that was just rewritten counts as full.
+_POSTGRES_FREE = """
+WITH tbl AS (
+  SELECT c.oid, c.relname, c.reltuples, c.reltoastrelid, pg_relation_size(c.oid) AS bytes
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind = 'r' AND n.nspname = current_schema() AND c.reltuples >= 0
+    AND c.relname = ANY (:tables)
+),
+heap AS (
+  SELECT t.bytes, t.reltuples * (ceil((24 + sum(coalesce(s.avg_width, 8))) / 8.0) * 8 + 4)
+                  / 0.9 AS needed
+  FROM tbl t
+  JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped
+  LEFT JOIN pg_stats s ON s.schemaname = current_schema() AND s.tablename = t.relname
+                      AND s.attname = a.attname
+  GROUP BY t.oid, t.bytes, t.reltuples
+),
+idx AS (
+  SELECT pg_relation_size(ic.oid) AS bytes,
+         ic.reltuples * (ceil((8 + sum(coalesce(s.avg_width, 8))) / 8.0) * 8 + 4) / 0.7 AS needed
+  FROM tbl t
+  JOIN pg_index i ON i.indrelid = t.oid AND NOT (0 = ANY (i.indkey))
+  JOIN pg_class ic ON ic.oid = i.indexrelid AND ic.reltuples >= 0
+  JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY (i.indkey)
+  LEFT JOIN pg_stats s ON s.schemaname = current_schema() AND s.tablename = t.relname
+                      AND s.attname = a.attname
+  GROUP BY ic.oid, ic.reltuples
+),
+toast AS (
+  -- Large values (field snapshots, pictures) go in chunks, four to a page.
+  SELECT pg_relation_size(tc.oid) AS bytes, tc.reltuples / 4 * 8192 / 0.95 AS needed
+  FROM tbl t JOIN pg_class tc ON tc.oid = t.reltoastrelid AND tc.reltuples >= 0
+)
+SELECT coalesce(sum(greatest(bytes - needed, 0)), 0)::bigint
+FROM (SELECT bytes, needed FROM heap UNION ALL SELECT bytes, needed FROM idx
+      UNION ALL SELECT bytes, needed FROM toast) parts
+"""
 
 
 def _change(row: RunRow, event: str) -> Change:
@@ -793,8 +844,8 @@ class Store:
                 "thinPoints": THIN_POINTS}
 
     def _database_size(self) -> dict:
-        """{engine, bytes, free}: free is space a compact would give back
-        (SQLite only; PostgreSQL reuses it by itself)."""
+        """{engine, bytes, free}: free is about how much space a compact
+        would give back (an estimate on PostgreSQL, see _POSTGRES_FREE)."""
         engine = self._sessions.kw["bind"]
         if engine.dialect.name == "sqlite":
             path = engine.url.database
@@ -807,7 +858,14 @@ class Store:
             return {"engine": "sqlite", "bytes": size, "free": free}
         with engine.connect() as connection:
             size = connection.exec_driver_sql("SELECT pg_database_size(current_database())").scalar()
-        return {"engine": engine.dialect.name, "bytes": size, "free": None}
+            free = None
+            if engine.dialect.name == "postgresql":
+                try:
+                    free = connection.execute(text(_POSTGRES_FREE),
+                                              {"tables": sorted(Base.metadata.tables)}).scalar()
+                except DBAPIError:
+                    log.warning("Couldn't estimate the free space in the database", exc_info=True)
+        return {"engine": engine.dialect.name, "bytes": size, "free": free}
 
     @staticmethod
     def _run_sizes(session: Session, run_id: str | None = None) -> dict[str, dict]:
@@ -946,14 +1004,27 @@ class Store:
 
     def compact(self) -> dict:
         """Gives the space freed by deletions and thinning back to the disk
-        (SQLite's VACUUM; it rewrites the file, so it takes a while on a big
-        database). PostgreSQL reuses freed space by itself: nothing to do."""
+        by rewriting the database: SQLite's VACUUM, or VACUUM FULL of each
+        of Soliton's tables on PostgreSQL (which otherwise keeps that space
+        for new data, and hosts like Heroku count it). Uploads to a table
+        wait while it is rewritten: seconds for most, a minute or so for a
+        big database. A table it can't lock within a while (a long
+        transaction holds it) is left for next time."""
         engine = self._sessions.kw["bind"]
         before = self._database_size()
-        if engine.dialect.name == "sqlite":
-            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            if engine.dialect.name == "sqlite":
                 connection.exec_driver_sql("VACUUM")
                 connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+            elif engine.dialect.name == "postgresql":
+                connection.exec_driver_sql(f"SET lock_timeout = '{COMPACT_LOCK_WAIT}'")
+                for table in Base.metadata.sorted_tables:
+                    try:
+                        connection.exec_driver_sql(
+                            f"VACUUM (FULL, ANALYZE) {connection.dialect.identifier_preparer.quote(table.name)}")
+                    except DBAPIError:
+                        log.warning("Couldn't rewrite %s; skipped", table.name, exc_info=True)
+                connection.exec_driver_sql("RESET lock_timeout")
         after = self._database_size()
         return {"before": before, "after": after}
 

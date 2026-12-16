@@ -81,16 +81,21 @@ class ApiClient {
 
   /// Asks the server to do something (with [body] as JSON, if given);
   /// returns its answer.
-  Future<Object?> postJson(String path, {Map<String, String>? query, Map<String, Object?>? body}) =>
-      _send(
-        () => body == null
-            ? _http.post(connection.api(path, query), headers: _headers)
-            : _http.post(
-                connection.api(path, query),
-                headers: {..._headers, 'Content-Type': 'application/json'},
-                body: jsonEncode(body),
-              ),
-      );
+  Future<Object?> postJson(
+    String path, {
+    Map<String, String>? query,
+    Map<String, Object?>? body,
+    Duration? timeout,
+  }) => _send(
+    timeout: timeout,
+    () => body == null
+        ? _http.post(connection.api(path, query), headers: _headers)
+        : _http.post(
+            connection.api(path, query),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode(body),
+          ),
+  );
 
   /// Changes part of a resource; returns the server's answer.
   Future<Object?> patchJson(String path, Map<String, Object?> body) => _send(
@@ -124,10 +129,10 @@ class ApiClient {
     'Accept': 'application/json',
   };
 
-  Future<Object?> _send(Future<http.Response> Function() request) async {
+  Future<Object?> _send(Future<http.Response> Function() request, {Duration? timeout}) async {
     final http.Response response;
     try {
-      response = await request().timeout(timeout);
+      response = await request().timeout(timeout ?? this.timeout);
     } on TimeoutException {
       throw ServerUnreachableException(connection.address);
     } on http.ClientException {
@@ -209,6 +214,8 @@ class ApiClient {
     throw const ServerErrorException(200);
   }
 
+  static const compactTimeout = Duration(minutes: 10);
+
   /// Deletes these runs at once (`POST /api/storage/delete`, in one
   /// transaction): the server keeps any that is live or queued by now.
   /// Returns how many went and about how many bytes that freed (null when
@@ -230,10 +237,11 @@ class ApiClient {
     }
   }
 
-  /// Gives freed space back to the disk (SQLite); returns the database's
-  /// size before and after.
+  /// Gives freed space back to the disk by rewriting the database; returns
+  /// its size before and after. A big database takes a while: it waits
+  /// up to [compactTimeout].
   Future<(int?, int?)> compact() async {
-    final reply = await postJson('/storage/compact');
+    final reply = await postJson('/storage/compact', timeout: compactTimeout);
     if (reply case {'before': final Map before, 'after': final Map after}) {
       return ((before['bytes'] as num?)?.toInt(), (after['bytes'] as num?)?.toInt());
     }

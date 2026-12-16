@@ -1014,6 +1014,13 @@ def test_compacting_gives_space_back(client, database_url):
     if database_url.startswith("sqlite"):
         assert reply["after"]["free"] == 0
         assert reply["after"]["bytes"] < reply["before"]["bytes"]
+    else:
+        # PostgreSQL: the tables are rewritten (VACUUM FULL), and the space
+        # left inside them is an estimate that a rewrite brings down.
+        assert reply["before"]["engine"] == "postgresql"
+        assert isinstance(reply["before"]["free"], int) and isinstance(reply["after"]["free"], int)
+        assert reply["after"]["bytes"] <= reply["before"]["bytes"]
+        assert reply["after"]["free"] <= reply["before"]["free"]
 
 
 def test_deleting_old_runs_at_once(client, notifications):

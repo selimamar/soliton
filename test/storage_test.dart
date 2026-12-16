@@ -292,6 +292,49 @@ void main() {
     expect(find.textContaining('back it up with pg_dump'), findsOneWidget);
   });
 
+  testWidgets('a PostgreSQL server gives back the space it holds on to', (tester) async {
+    server
+      ..engine = 'postgresql'
+      ..databaseBytes = 1047000000
+      ..free = 530000000;
+    await openStorage(tester);
+    expect(find.textContaining('about 530 MB can be given back'), findsOneWidget);
+    await tester.tap(find.text('Give back 530 MB'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('Heroku')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Give back'));
+    await tester.pumpAndSettle();
+    expect(server.compacted, 1);
+    expect(find.text('Give back 530 MB'), findsNothing);
+  });
+
+  testWidgets('a rewrite that outlasts the connection says it carries on', (tester) async {
+    server.compactStatus = 503;
+    await openStorage(tester);
+    await tester.tap(find.text('Give back 2.5 MB'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Give back'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('still rewriting the database'), findsOneWidget);
+  });
+
+  testWidgets('PostgreSQL slack, or an older server, offers no Give back', (tester) async {
+    server
+      ..engine = 'postgresql'
+      ..databaseBytes = 516000000
+      ..free = 22000000;
+    await openStorage(tester);
+    expect(find.textContaining('Give back'), findsNothing, reason: 'under a tenth: just slack');
+    server.free = null;
+    containerOf(tester).invalidate(storageProvider);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Give back'), findsNothing, reason: "can't tell");
+    expect(find.textContaining('can be given back'), findsNothing);
+  });
+
   testWidgets('a run opens from the list', (tester) async {
     await openStorage(tester);
     await tester.tap(find.text('unet-seg'));

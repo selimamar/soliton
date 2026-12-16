@@ -271,8 +271,10 @@ What it does:
   every run that ended more than a week, a month or a year ago: each curve
   keeps 1,000 points (as many as its charts show, spikes and NaN included)
   and each field its latest snapshot, so it looks the same in the app but
-  takes a fraction of the space. **Give back** the freed space to the disk
-  (SQLite). The server can also thin runs by itself
+  takes a fraction of the space. **Give back** the freed space to the disk:
+  SQLite's file, or on PostgreSQL the room deleted rows leave inside the
+  tables, which hosts like Heroku count against the plan (shown once it is
+  a tenth of the database or more). The server can also thin runs by itself
   (`SOLITON_THIN_AFTER_DAYS`). A thinned run says so on its Overview.
   **Delete old runs** to free more: the oldest N (say 30), or every run
   that ended more than a month, three months, six months or a year ago,

@@ -140,7 +140,9 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
             [
               '${report.runs.length} ${report.runs.length == 1 ? 'run' : 'runs'}',
               if (thinned > 0) '$thinned thinned',
-              if (report.canCompact) '${formatBytes(report.free!)} can be given back to the disk',
+              if (report.canCompact)
+                '${report.engine == 'sqlite' ? '' : 'about '}${formatBytes(report.free!)} can be '
+                    'given back to the disk',
               if (report.engine != 'sqlite') 'PostgreSQL: back it up with pg_dump',
             ].join(' · '),
             style: muted,
@@ -275,7 +277,8 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
                   : '$deleted of $count deleted ($skipped running again or already gone)',
               if (freed != null && freed > 0) 'about ${formatBytes(freed)} freed',
             ].join(': ') +
-            (report.engine == 'sqlite' ? '. "Give back" returns the space to the disk.' : '.'),
+            // Servers that can give it back report how much (PostgreSQL too).
+            (report.free != null ? '. "Give back" returns the space to the disk.' : '.'),
       );
     }
   }
@@ -283,16 +286,29 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
   Future<void> _compact(StorageReport report) async {
     if (!await _confirm(
       title: 'Give the space back?',
-      message:
-          'Space freed by deleting or thinning runs is reused by new data, but the database '
-          'file keeps its size until it is rewritten. Rewriting it gives about '
-          '${formatBytes(report.free!)} back to the disk. Uploads wait while it runs, which can '
-          'take a minute on a large database; nothing is lost.',
+      message: report.engine == 'sqlite'
+          ? 'Space freed by deleting or thinning runs is reused by new data, but the database '
+                'file keeps its size until it is rewritten. Rewriting it gives about '
+                '${formatBytes(report.free!)} back to the disk. Uploads wait while it runs, '
+                'which can take a minute on a large database; nothing is lost.'
+          : 'Space freed by deleting or thinning runs is reused by new data, but PostgreSQL '
+                'keeps it, and hosts like Heroku count it against your plan. Rewriting the '
+                'tables gives about ${formatBytes(report.free!)} back (an estimate). Uploads '
+                'wait while each table is rewritten, seconds for most; nothing is lost.',
       action: 'Give back',
     )) {
       return;
     }
-    final sizes = await _call((client) => client.compact());
+    final sizes = await _call(
+      (client) => client.compact(),
+      // Past a proxy's limit (Heroku's is 30 s) the rewrite carries on.
+      describe: (error) => switch (error) {
+        ServerUnreachableException() || ServerErrorException(statusCode: 502 || 503 || 504) =>
+          'The server is still rewriting the database. Reopen Storage in a minute to see '
+              'the new size.',
+        _ => null,
+      },
+    );
     if (sizes case (final before?, final after?)) {
       _say('Database ${formatBytes(before)} → ${formatBytes(after)}.');
     }
@@ -388,7 +404,12 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
     return '${t.year}-${two(t.month)}-${two(t.day)}-${two(t.hour)}${two(t.minute)}${two(t.second)}';
   }
 
-  Future<T?> _call<T>(Future<T> Function(ApiClient client) action) async {
+  /// Runs [action] with a client for this server, saying what went wrong
+  /// ([describe]'s words if it has any), then refreshes the report.
+  Future<T?> _call<T>(
+    Future<T> Function(ApiClient client) action, {
+    String? Function(Object error)? describe,
+  }) async {
     final list = ref.read(serversProvider);
     final connection = list.connectionFor(widget.server);
     if (connection == null) return null;
@@ -397,7 +418,7 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
     try {
       return await action(client);
     } catch (error) {
-      if (mounted) _say(describeError(error).message);
+      if (mounted) _say(describe?.call(error) ?? describeError(error).message);
       return null;
     } finally {
       client.close();

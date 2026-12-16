@@ -42,6 +42,15 @@ class FakeServer {
   /// The database engine it reports; a backup (`GET storage/backup`) is
   /// [backup], or refused with [backupRefusal] (409).
   var engine = 'sqlite';
+
+  /// The database's size and the space a compact would give back that it
+  /// reports (null: a PostgreSQL server too old to estimate it).
+  var databaseBytes = 9000000;
+  int? free = 2500000;
+
+  /// Answers a compact with this status instead (e.g. 503: Heroku cutting
+  /// off a request after 30 s while the rewrite carries on).
+  int? compactStatus;
   final backup = utf8.encode('SQLite format 3\u0000 every run');
   String? backupRefusal;
   var backups = 0;
@@ -151,6 +160,9 @@ class FakeServer {
             return _json({'deleted': deleted, 'freed': freed, 'skipped': ids.length - deleted});
           case ['storage', 'compact']:
             compacted++;
+            if (compactStatus case final status?) {
+              return _json({'detail': 'cut off'}, status: status);
+            }
             return _json({
               'before': {'engine': 'sqlite', 'bytes': 9000000, 'free': 2500000},
               'after': {'engine': 'sqlite', 'bytes': 6500000, 'free': 0},
@@ -191,7 +203,11 @@ class FakeServer {
           );
         }(),
         ['storage'] => _json({
-          'database': {'engine': engine, 'bytes': 9000000, 'free': compacted > 0 ? 0 : 2500000},
+          'database': {
+            'engine': engine,
+            'bytes': databaseBytes,
+            'free': compacted > 0 && free != null ? 0 : free,
+          },
           'thinPoints': 1000,
           'runs': [
             for (final run in await _data.fetchRuns())

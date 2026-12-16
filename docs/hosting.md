@@ -141,6 +141,14 @@ is harmless).
   `heroku pg:backups:capture` then `heroku pg:backups:download` saves a copy
   on your computer. The app's backup button is for SQLite; it points to
   `pg_dump` here (see the [server README](../server/README.md#backups)).
+- **The 1 GB limit.** Essential-0 counts everything the database holds,
+  including the room deleted and thinned runs leave behind, which
+  PostgreSQL keeps for new data. `heroku pg:info` shows the size (it can
+  lag a few minutes). To shrink it, thin or delete old runs in the
+  app's Settings → Storage, then **Give back** there: it rewrites the
+  tables (uploads wait a few seconds; past Heroku's 30-second limit on a
+  request the rewrite carries on, and Storage shows the new size a minute
+  later).
 - **One dyno.** Don't scale the web dyno above 1 (see above).
 - **Moving from another server**: runs in an existing SQLite database don't
   move by themselves. Start fresh, or send runs again with `soliton sync` on
