@@ -253,4 +253,5 @@ step training was at (not against time).
   6); past that, the biggest groups fold into herds, except runs that
   finished in the last 24 hours. A herd's leader is its best run by the
   runs list's metric (validation loss when the list is ordered by newest);
-  its label counts every run in the group. The nest shows 8 eggs at most.
+  opened, a herd's title counts every run in the group. The nest shows 8
+  eggs at most.

@@ -193,6 +193,10 @@ void main() {
       expect(find.semantics.byLabel(RegExp(r'^vit-small, moose')), findsOne);
       // July is winter in the south.
       expect(find.textContaining('Winter, night'), findsOneWidget);
+      // The legend is folded away until asked for.
+      expect(find.textContaining('VisionTransformer (moose)'), findsNothing);
+      await tester.tap(find.byIcon(Icons.palette_outlined));
+      await tester.pumpAndSettle();
       expect(find.textContaining('VisionTransformer (moose)'), findsOneWidget);
 
       // The same sheet makes it a duck again, and the farm always day.

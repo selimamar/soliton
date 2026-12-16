@@ -127,10 +127,11 @@ What it does:
   gets too full (around 25 animals on a phone), the biggest groups fold
   into herds: by what the runs list is grouped by, else by project, led
   by the group's best run (the list's metric, or validation loss) wearing
-  a rosette, with a label like "navier-stokes · 24". Runs that finished in
-  the last day stay out, marked "new", and the nest shows 8 eggs and a
-  count for the rest. Tap a herd or its label to see just that group, best
-  first; Back or Esc returns to the farm.
+  a rosette, with a few faded animals behind it. Runs that finished in the
+  last day stay out on their own, and the nest shows 8 eggs and a count
+  for the rest. Tap a herd to see just that group, named at the top, best
+  first; Back or Esc returns to the farm. The line above the farm keeps
+  the totals; its palette button shows which colour or animal is which model.
 - **Reproduce** (on the System tab): the git commit the run used (and which
   files had uncommitted changes), its command line and directory, the Slurm
   job script and the Python packages, with "Copy command to rerun". Compare

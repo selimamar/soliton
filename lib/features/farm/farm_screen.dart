@@ -361,8 +361,9 @@ class _HerdBar extends StatelessWidget {
 
 /// The line above the farm: how many runs are ducks, eggs and cracked
 /// eggs, and (Paper, Ink) which colour is which model. Ink writes it as a
-/// figure caption.
-class _FarmCaption extends StatelessWidget {
+/// figure caption. Which colour or animal is which model folds away
+/// under a "Legend" toggle, so the totals stay a single line.
+class _FarmCaption extends StatefulWidget {
   const _FarmCaption({
     required this.runs,
     required this.palette,
@@ -394,8 +395,35 @@ class _FarmCaption extends StatelessWidget {
 
   static String _word(int n) => n < _words.length ? _words[n] : '$n';
 
+  static String _two(int n) => n.toString().padLeft(2, '0');
+
+  /// "Five finished runs (a–e), two training and one crashed."
+  static String _inkSentence(int finished, int live, int crashed) {
+    String letter(int i) => farmLabel(AppStyle.ink, i)!.replaceAll(RegExp('[()]'), '');
+    final ducks = switch (finished) {
+      0 => 'No finished runs',
+      1 => 'One finished run (a)',
+      _ =>
+        '${_word(finished)[0].toUpperCase()}${_word(finished).substring(1)} '
+            'finished runs (a–${letter(finished - 1)})',
+    };
+    return '$ducks, ${_word(live)} training and ${_word(crashed)} crashed.';
+  }
+
+  @override
+  State<_FarmCaption> createState() => _FarmCaptionState();
+}
+
+class _FarmCaptionState extends State<_FarmCaption> {
+  bool _legend = false;
+
   @override
   Widget build(BuildContext context) {
+    final runs = widget.runs;
+    final palette = widget.palette;
+    final animals = widget.animals;
+    final sky = widget.sky;
+    final timeOfDay = widget._timeOfDay;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final style = AppTheme.styleOf(context);
@@ -405,6 +433,8 @@ class _FarmCaption extends StatelessWidget {
     final crashed = count(RunStatus.crashed);
     final families = {for (final run in runs) ?FarmWorld.familyOf(run)}.toList()..sort();
     final base = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
+    // Lab's ducks are all alike (they carry numbers instead).
+    final hasLegend = style != AppStyle.lab && families.length > 1;
     final strong = TextStyle(fontWeight: FontWeight.w600, color: scheme.onSurface);
 
     final Widget summary = switch (style) {
@@ -420,7 +450,7 @@ class _FarmCaption extends StatelessWidget {
               style: strong.copyWith(color: crashed > 0 ? scheme.error : null),
             ),
             const TextSpan(text: ' crashed'),
-            TextSpan(text: ' · ${sky.season.label}, $_timeOfDay'),
+            TextSpan(text: ' · ${sky.season.label}, $timeOfDay'),
           ],
         ),
         style: base?.copyWith(fontFeatures: AppText.tabular),
@@ -432,14 +462,14 @@ class _FarmCaption extends StatelessWidget {
               text: 'Figure 1. ',
               style: TextStyle(fontStyle: FontStyle.italic, color: scheme.onSurface),
             ),
-            TextSpan(text: _inkSentence(finished, live, crashed)),
+            TextSpan(text: _FarmCaption._inkSentence(finished, live, crashed)),
             if (crashed > 0)
               TextSpan(
                 text: '†',
                 style: TextStyle(color: scheme.error),
               ),
             TextSpan(
-              text: ' ${sky.season.label}, ${_timeOfDay == 'day' ? 'by day' : 'at $_timeOfDay'}.',
+              text: ' ${sky.season.label}, ${timeOfDay == 'day' ? 'by day' : 'at $timeOfDay'}.',
             ),
           ],
         ),
@@ -450,29 +480,29 @@ class _FarmCaption extends StatelessWidget {
           children: [
             const TextSpan(text: 'TRAINED '),
             TextSpan(
-              text: _two(finished),
+              text: _FarmCaption._two(finished),
               style: TextStyle(color: scheme.onSurface),
             ),
             const TextSpan(text: ' · LIVE '),
             TextSpan(
-              text: _two(live),
+              text: _FarmCaption._two(live),
               style: TextStyle(color: scheme.primary),
             ),
             const TextSpan(text: ' · ERR '),
             TextSpan(
-              text: _two(crashed),
+              text: _FarmCaption._two(crashed),
               style: TextStyle(color: scheme.error),
             ),
             TextSpan(
               text:
-                  ' · ${sky.season.label.toUpperCase()} ${_timeOfDay.toUpperCase()} '
+                  ' · ${sky.season.label.toUpperCase()} ${timeOfDay.toUpperCase()} '
                   '· LUX ${(sky.light * 100).round().toString().padLeft(3, '0')}',
             ),
           ],
         ),
         semanticsLabel:
             '$finished trained, $live live, $crashed crashed. '
-            '${sky.season.label}, $_timeOfDay',
+            '${sky.season.label}, $timeOfDay',
         style: base?.copyWith(letterSpacing: 0.5, fontFeatures: AppText.tabular),
       ),
     };
@@ -482,9 +512,35 @@ class _FarmCaption extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          summary,
-          // Lab's ducks are all alike (they carry numbers instead).
-          if (style != AppStyle.lab && families.length > 1) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: summary),
+              if (hasLegend)
+                // An icon, not a word, so the totals keep to one line.
+                Semantics(
+                  button: true,
+                  label: _legend ? 'Hide legend' : 'Show legend',
+                  excludeSemantics: true,
+                  child: Tooltip(
+                    message: _legend ? 'Hide legend' : 'Which colour is which model',
+                    child: InkWell(
+                      onTap: () => setState(() => _legend = !_legend),
+                      customBorder: const CircleBorder(),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 2, 0),
+                        child: Icon(
+                          _legend ? Icons.expand_less : Icons.palette_outlined,
+                          size: 18,
+                          color: _legend ? scheme.primary : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (hasLegend && _legend) ...[
             const SizedBox(height: 4),
             Wrap(
               spacing: 12,
@@ -522,21 +578,6 @@ class _FarmCaption extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  static String _two(int n) => n.toString().padLeft(2, '0');
-
-  /// "Five finished runs (a–e), two training and one crashed."
-  static String _inkSentence(int finished, int live, int crashed) {
-    String letter(int i) => farmLabel(AppStyle.ink, i)!.replaceAll(RegExp('[()]'), '');
-    final ducks = switch (finished) {
-      0 => 'No finished runs',
-      1 => 'One finished run (a)',
-      _ =>
-        '${_word(finished)[0].toUpperCase()}${_word(finished).substring(1)} '
-            'finished runs (a–${letter(finished - 1)})',
-    };
-    return '$ducks, ${_word(live)} training and ${_word(crashed)} crashed.';
   }
 }
 

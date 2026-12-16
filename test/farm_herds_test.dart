@@ -79,7 +79,7 @@ void main() {
     expect(herd.members.where((d) => d.show == DuckShow.behind).length, 3);
     // Tapping the leader opens the herd, not one run.
     expect(world.hitTest(herd.leader.position.translate(0, -10)), herd.id);
-    expect(world.hitTest(world.herdLabelRect(herd).centerRight.translate(-6, 0)), herd.id);
+    expect(world.hitTest(world.herdRect(herd).topLeft.translate(4, 4)), herd.id);
   });
 
   test('runs that finished in the last day stay out of the herd', () {

@@ -694,15 +694,6 @@ class FarmCreaturesPainter extends CustomPainter {
     ]) {
       _rosette(canvas, best);
     }
-    if (world.herds.isNotEmpty) {
-      for (final duck in world.shownDucks) {
-        if (duck.fresh) _pill(canvas, 'new', duck.position.translate(0, 7), fresh: true);
-      }
-    }
-    for (final herd in world.herds) {
-      final leader = herd.leader;
-      _pill(canvas, '${herd.label} · ${herd.size}', leader.position.translate(0, 7));
-    }
     if (!open && world.eggsLeftOver > 0) {
       _pill(canvas, '+${world.eggsLeftOver}', world.leftOverSlot.translate(0, -18));
     }
@@ -959,27 +950,21 @@ class FarmCreaturesPainter extends CustomPainter {
     );
   }
 
-  /// A small rounded label centred under [at]: a herd's name and count,
-  /// "new", or the eggs that don't fit in the nest.
-  void _pill(Canvas canvas, String label, Offset at, {bool fresh = false}) {
-    final style = labelStyle.copyWith(
-      fontSize: fresh ? 9.5 : 11,
-      fontStyle: FontStyle.normal,
-      color: fresh && p.style == AppStyle.paper ? const Color(0xFF5A4210) : p.text,
-    );
+  /// A small rounded count centred under [at]: the eggs that don't fit in
+  /// the nest.
+  void _pill(Canvas canvas, String label, Offset at) {
+    final style = labelStyle.copyWith(fontSize: 11, fontStyle: FontStyle.normal, color: p.text);
     final painter = text.get(label, style);
-    var box = Rect.fromCenter(
+    final box = Rect.fromCenter(
       center: at.translate(0, painter.height / 2 + 2),
       width: painter.width + 14,
       height: painter.height + 4,
     );
-    box = box.translate(world.labelShift(box.left, box.right), 0);
     final shape = RRect.fromRectAndRadius(
       box,
       Radius.circular(p.style == AppStyle.paper ? box.height / 2 : 2),
     );
     final fill = switch (p.style) {
-      AppStyle.paper when fresh => const Color(0xFFF6D98A),
       AppStyle.paper => p.dark ? const Color(0xFF2E343B) : const Color(0xFFFFFFFF),
       _ => p.ground,
     };
@@ -989,11 +974,7 @@ class FarmCreaturesPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.8
-        ..color = switch (p.style) {
-          AppStyle.paper => fresh ? const Color(0xFFB8862A) : p.border,
-          AppStyle.ink => p.line!,
-          AppStyle.lab => fresh ? p.accent : p.border,
-        },
+        ..color = p.style == AppStyle.ink ? p.line! : p.border,
     );
     painter.paint(canvas, box.topLeft.translate(7, 2));
   }
@@ -1409,7 +1390,7 @@ class FarmCreaturesPainter extends CustomPainter {
               rect: Rect.fromCircle(
                 center: duck.centre,
                 radius: math.max(24, duck.animal.centre * duck.scale + 8),
-              ).expandToInclude(world.herdLabelRect(herd)),
+              ).expandToInclude(world.herdRect(herd)),
               properties: SemanticsProperties(
                 label: '${herd.label}, herd of ${herd.size}, best ${duck.run.name}',
                 hint: 'Opens the group',

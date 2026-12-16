@@ -679,30 +679,17 @@ class FarmWorld extends ChangeNotifier {
     final p = layout.pasture;
     final columns = math.max(1, (p.width / 64).floor());
     final step = p.width / columns;
-    // Animals on their own first, then the herds on their own rows, each
-    // two places wide so its label has room.
-    final singles = [
+    // Animals on their own first, then the herds, which need room for the
+    // faded animals behind them.
+    final order = [
       for (final d in shownDucks)
         if (d.herd == null) d,
+      for (final herd in herds) herd.leader,
     ];
-    final spots = <(FarmDuck, Offset)>[];
-    for (final (i, duck) in singles.indexed) {
-      spots.add((
-        duck,
-        Offset(p.left + step * (i % columns + 0.5), p.top + 50 + 72 * (i ~/ columns)),
-      ));
-    }
-    final herdRow = (singles.length + columns - 1) ~/ columns;
-    final perRow = math.max(1, columns ~/ 2);
-    for (final (i, herd) in herds.indexed) {
-      spots.add((
-        herd.leader,
-        Offset(
-          p.left + step * (2 * (i % perRow) + (columns == 1 ? 0.5 : 1)),
-          p.top + 50 + 72 * (herdRow + i ~/ perRow),
-        ),
-      ));
-    }
+    final spots = [
+      for (final (i, duck) in order.indexed)
+        (duck, Offset(p.left + step * (i % columns + 0.5), p.top + 50 + 72 * (i ~/ columns))),
+    ];
     for (final (duck, at) in spots) {
       duck
         ..position = at
@@ -827,32 +814,24 @@ class FarmWorld extends ChangeNotifier {
       }
     }
     if (best != null) return best;
-    // A herd's label opens it too: a bigger target than a walking leader.
+    // Anywhere on a herd (its faded animals too) opens it: a bigger target
+    // than a walking leader.
     for (final herd in herds) {
-      if (herdLabelRect(herd).inflate(4).contains(point)) return herd.id;
+      if (herdRect(herd).contains(point)) return herd.id;
     }
     return null;
   }
 
-  /// About where a herd's label is drawn, under its leader's feet.
-  /// Kept inside the farm, so a herd by the edge keeps its label whole.
-  Rect herdLabelRect(FarmHerd herd) {
-    final label = '${herd.label} · ${herd.size}';
-    final rect = Rect.fromCenter(
-      center: herd.leader.position.translate(0, 18),
-      width: label.length * 7.0 + 14,
-      height: 20,
+  /// About where a herd stands: its leader and the faded animals behind.
+  Rect herdRect(FarmHerd herd) {
+    final leader = herd.leader;
+    final s = leader.scale * leader.pop;
+    return Rect.fromLTRB(
+      leader.position.dx - (leader.animal.width / 2 + 24) * s,
+      leader.position.dy - (leader.animal.head.dy + 14) * s,
+      leader.position.dx + (leader.animal.width / 2 + 14) * s,
+      leader.position.dy + 8,
     );
-    return rect.translate(labelShift(rect.left, rect.right), 0);
-  }
-
-  /// How far to move a label spanning [left]–[right] to keep it 4 points
-  /// inside the farm.
-  double labelShift(double left, double right) {
-    final width = _layout?.size.width ?? double.infinity;
-    if (left < 4) return 4 - left;
-    if (right > width - 4) return math.max(4 - left, width - 4 - right);
-    return 0;
   }
 
   /// Scatters the season's weather over the farm, as much as fits its size.
