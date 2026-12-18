@@ -62,9 +62,21 @@ class _CardDetailState extends ConsumerState<CardDetail> {
     _notes.text = card.notes;
   }
 
+  /// Kept from when the panel was on screen: [dispose] may not look up
+  /// the tree, and a save it starts can fail after the panel is gone.
+  ScaffoldMessengerState? _messenger;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
   @override
   void dispose() {
-    _commitText(); // Typed but never left the field.
+    // Typed but never left the field (the side panel closed, or another
+    // card opened in it): saved without looking anything up.
+    _commitText(disposing: true);
     for (final node in _textFocus) {
       node.dispose();
     }
@@ -75,7 +87,7 @@ class _CardDetailState extends ConsumerState<CardDetail> {
   }
 
   /// Saves the text fields if they changed.
-  void _commitText() {
+  void _commitText({bool disposing = false}) {
     final placed = _shown;
     if (placed == null) return;
     final card = placed.card;
@@ -100,12 +112,13 @@ class _CardDetailState extends ConsumerState<CardDetail> {
             ? changed
             : changed.copyWith(position: _board.endOf(changed.project, changed.column)),
       ),
+      disposing: disposing,
     );
   }
 
-  Future<void> _save(PlacedCard placed) async {
+  Future<void> _save(PlacedCard placed, {bool disposing = false}) async {
     _shown = placed;
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final messenger = disposing ? _messenger : ScaffoldMessenger.maybeOf(context);
     try {
       await _board.save(placed);
     } on Object catch (error) {

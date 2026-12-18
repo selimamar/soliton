@@ -248,13 +248,19 @@ class _FarmScreenState extends ConsumerState<FarmScreen> with SingleTickerProvid
                                 ),
                               ),
                             ),
-                            CustomPaint(
-                              painter: FarmCreaturesPainter(
-                                world: _world,
-                                palette: palette,
-                                labelStyle: labelStyle,
-                                text: _text,
-                                onSelect: _select,
+                            // Its own layer: the creatures repaint every
+                            // frame, and without a boundary each repaint
+                            // would redraw the app bar, the caption and the
+                            // run's sheet with them.
+                            RepaintBoundary(
+                              child: CustomPaint(
+                                painter: FarmCreaturesPainter(
+                                  world: _world,
+                                  palette: palette,
+                                  labelStyle: labelStyle,
+                                  text: _text,
+                                  onSelect: _select,
+                                ),
                               ),
                             ),
                           ],

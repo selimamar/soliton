@@ -62,7 +62,11 @@ class StorageScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Storage')),
       body: LayoutBuilder(
         builder: (context, constraints) => ListView(
-          padding: centeredPadding(constraints.maxWidth, const EdgeInsets.all(16)),
+          padding: centeredPadding(
+            constraints.maxWidth,
+            const EdgeInsets.all(16),
+            safeArea: MediaQuery.paddingOf(context),
+          ),
           children: [
             Text(
               'The server keeps everything a run logged. Thinning an ended run keeps as many '
@@ -608,6 +612,8 @@ class _ThinOlderDialogState extends State<_ThinOlderDialog> {
     final matching = _matching;
     final bytes = matching.fold(0, (sum, run) => sum + run.bytes);
     return AlertDialog(
+      // A small phone, landscape or large text: it scrolls.
+      scrollable: true,
       title: const Text('Thin old runs'),
       content: Column(
         mainAxisSize: MainAxisSize.min,

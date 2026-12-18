@@ -58,7 +58,9 @@ exec python3 train.py                    # exec: Python must be the job script t
   tags, note and board links the user gave it meanwhile). A job
   continuing a run passes that run's id first: `soliton sbatch --id <run
   id> ...`. `python3 -m soliton queue` updates what Slurm says of queued
-  jobs: run it once when you check, never in a loop or `watch`. Each
+  jobs: run it once when you check, never in a loop or `watch`, from the
+  folder the jobs were submitted from (with the job token, a `--id`
+  run's key is read from there). Each
   Soliton job also refreshes the other queued jobs once as it starts.
 - Give `total_steps` (or a simulation's `t_end`): the app then warns the
   user, once per job, when the run won't finish before its time limit. It

@@ -36,12 +36,19 @@ class MainActivity : FlutterActivity() {
                 // Only files the app itself made, in its own cache folders.
                 !isInsideOwnCache(file) -> result.error("bad_file", "Not one of the app's files", null)
                 else -> {
-                    pending = file to result
                     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .setType(mimeType)
                         .putExtra(Intent.EXTRA_TITLE, name)
-                    startActivityForResult(intent, REQUEST)
+                    pending = file to result
+                    try {
+                        startActivityForResult(intent, REQUEST)
+                    } catch (error: Exception) {
+                        // No "Save to…" screen on this device (some managed
+                        // or TV ones): say so, and don't stay busy for good.
+                        pending = null
+                        result.error("no_picker", error.message ?: "Nowhere to save files", null)
+                    }
                 }
             }
         }

@@ -225,7 +225,11 @@ describe datasets and list queued jobs (`soliton queue`), and nothing else.
 It can't read what was logged, change tags and notes, delete anything or
 follow live updates. What it can do is what a logger does, so someone with a
 leaked cluster file could still add runs, but not read, change or delete
-the ones there.
+the ones there. Its answers carry nothing back either: `PUT /api/runs/{id}`
+gives it only `{"id", "status"}`, `PUT /api/datasets/{id}` only `{"id"}`, and
+its list of queued runs only which Slurm job each is (id, name, project,
+host, start, `system.slurm` and `system.agent`), not notes, tags or
+settings.
 
 With the job token, a run that exists can only be changed with its **run
 key** (`X-Run-Key` on `PUT /api/runs/{id}` and its events): a random key the
@@ -235,12 +239,17 @@ request. The server keeps its SHA-256 hash. A job continuing the run from
 the same folder (`init(id=...)`) finds it; from elsewhere, copy that file or
 set `SOLITON_RUN_KEY`. `soliton sbatch --id` makes it where the job will
 look. Without the key, a job token gets 403. Exceptions: `soliton queue` may
-update what Slurm says of a queued job, and end one that left the queue;
-a run logged before keys (no key stored) may be changed while it is queued
-or live, and the first key sent becomes its key; a new run that started in
-a queued run's Slurm job takes its place (and its tags, note and board-card
-links). The main token may change any
-run. Put it in
+update what Slurm says of a queued placeholder from `soliton sbatch` (which
+has no key), but not which job it is (`jobId`, `arrayJobId`, `cluster`), its
+host or anything else, and end one that left the queue; a queued run that
+has a key (`soliton sbatch --id`) needs it here too, and `soliton queue`
+sends it when run from the folder that holds it. A run logged before keys
+(no key stored) may be changed while it is queued or live, and the first key
+sent becomes its key; a new run that started in a queued placeholder's Slurm
+job takes its place (and its tags, note and board-card links), never a
+queued run with a key of its own. What a leaked job token can still do to
+keyless placeholders: end them, or have a run of its own take one's place.
+The main token may change any run. Put it in
 place of `SOLITON_TOKEN` on your clusters and keep the main token on your
 own devices. The server keeps only its SHA-256 hash (in the database, so
 it survives restarts); "New job token" replaces it, and turning the setting
@@ -286,11 +295,19 @@ which are never accepted again. If the token came from the data folder's
 came from `SOLITON_TOKEN`, that variable is now stale: set it to the new
 token (a different value you set on purpose replaces the rotated one).
 
+Agent tokens and the job token are separate, and keep working after a new
+main token, unless you also tick **Also revoke agents' tokens and the job
+token** in the app (`{"revokeOthers": true}` in the request's body):
+whoever had the old main token could have made tokens of their own. The
+answer says what went: `"revoked": {"agentTokens": n, "jobToken": true}`.
+
 ## API
 
-After 20 wrong tokens in a minute from one address, every request from it
-gets 429 for the rest of that minute (a request without a token doesn't
-count).
+After 20 wrong tokens in a minute from one address, wrong tokens from it
+get 429 for the rest of that minute (a request without a token doesn't
+count). A right token still gets in: many clients can share an address (a
+cluster's NAT, a host's router), and one job still using a rotated-away
+token mustn't lock out the rest.
 
 Every endpoint except `/api/health` needs `Authorization: Bearer <token>`:
 the main token, or, where marked, the job token (refused with 403
@@ -304,7 +321,7 @@ clients that accept it (backup downloads excepted).
 |---|---|
 | `GET /api/health` | `{"status": "ok", "version": ...}`, public |
 | `GET /api/session` | Checks the token; `jobToken`: whether a job token is set |
-| `POST /api/token/rotate` | A new main token, `{"token": ...}`, shown this once; the old one stops working |
+| `POST /api/token/rotate` | A new main token, `{"token": ..., "revoked": {...}}`, shown this once; the old one stops working. Body `{"revokeOthers": true}` (optional): every agent token and the job token too |
 | `POST /api/job-token` | Makes a new job token (replacing any), `{"token": ...}`, shown this once |
 | `DELETE /api/job-token` | Removes the job token |
 | `GET /api/runs?status=` | All runs (or those with that status), newest first, each with a 60-point loss preview and without its network diagram (`architecture.flow` and `input`, which `GET /api/runs/{id}` has). Job token: `status=queued` only |

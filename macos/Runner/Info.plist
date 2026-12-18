@@ -35,7 +35,10 @@
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- Plain http:// to servers on your own network (e.g. a laptop
-		     running soliton-server). Anywhere else, use https://. -->
+		     running soliton-server), for Apple's own networking. Dart's
+		     HTTP client, which the app uses, doesn't go through ATS: the
+		     app itself asks before sending the token over http:// to an
+		     address off your network (ServerConnection.isOnLocalNetwork). -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -234,6 +236,43 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
       expect(sockets.opened, hasLength(count + 1));
     }
+    await done(tester);
+  });
+
+  testWidgets('a connection that takes too long to open is tried again', (tester) async {
+    // A phone that moved networks: the socket neither opens nor fails.
+    final hanging = Completer<LiveSocket>();
+    var attempts = 0;
+    final container = ProviderContainer(
+      overrides: [
+        settingsStoreProvider.overrideWithValue(
+          MemorySettingsStore({'serverAddress': 'https://runs.example.com'}),
+        ),
+        savedTokenProvider.overrideWithValue('secret'),
+        runRepositoryProvider.overrideWithValue(repository),
+        liveSocketConnectorProvider.overrideWithValue((uri) {
+          attempts++;
+          return attempts == 1 ? hanging.future : sockets.connect(uri);
+        }),
+      ],
+    );
+    containers.add(container);
+    container.listen(liveUpdatesProvider, (_, _) {});
+    await tester.pump();
+    expect(attempts, 1);
+    await tester.pump(LiveUpdates.connectLimit - const Duration(milliseconds: 1));
+    expect(attempts, 1, reason: 'still waiting');
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump(const Duration(seconds: 1)); // The first retry's delay.
+    expect(attempts, 2);
+    sockets.opened.single.push({'type': 'ready'});
+    await tester.pump();
+    expect(container.read(liveUpdatesProvider), LiveStatus.live);
+    // The first attempt opening after all is closed, not used.
+    final late = FakeLiveSocket(Uri.parse('wss://runs.example.com/api/live'));
+    hanging.complete(late);
+    await tester.pump();
+    expect(late.closed, isTrue);
     await done(tester);
   });
 

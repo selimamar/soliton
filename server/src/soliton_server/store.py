@@ -361,6 +361,11 @@ def _slurm(system: RunSystemRow | None) -> dict:
     return _slurm_of(system.info if system is not None else None)
 
 
+# Which Slurm job a run is: `soliton queue` may not change these without the
+# run's key.
+_SLURM_IDENTITY = frozenset({"jobId", "arrayJobId", "arrayTaskId", "cluster"})
+
+
 def _slurm_of(system: object) -> dict:
     """`slurm` of a system description, or {}."""
     slurm = system.get("slurm") if isinstance(system, dict) else None
@@ -415,13 +420,14 @@ class Store:
             new_job = False
             if row is None and body.updateOnly:
                 raise RunNotFound(run_id)
+            keyless = False
             if row is not None:
                 # `soliton queue` refreshing what Slurm says of a waiting job
                 # knows no run keys; that is all it can change.
                 refresh = body.queued and body.updateOnly and row.status == "queued"
-                self._check_writer(session, row, writer, run_key, queue_refresh=refresh)
+                keyless = self._check_writer(session, row, writer, run_key, queue_refresh=refresh)
             if row is not None and body.queued:
-                return self._requeue(session, row, body, now)
+                return self._requeue(session, row, body, now, slurm_only=keyless)
             event = "updated"
             if row is None:
                 started = min(body.startedAt or now, now)
@@ -499,7 +505,7 @@ class Store:
             if started_job:
                 self._start_job(session, row, body.system)
             if event == "created" and not body.queued:
-                changes = self._take_over_queued(session, run_id, body.system)
+                changes = self._take_over_queued(session, run_id, body.system, writer)
             if started_job:
                 was_queued = event == "started" or any(c.event == "deleted" for c in changes)
                 alert = self._job_started(session, row, was_queued, now)
@@ -545,29 +551,36 @@ class Store:
 
     @staticmethod
     def _check_writer(session: Session, row: RunRow, writer: str, run_key: str | None,
-                      queue_refresh: bool = False) -> None:
+                      queue_refresh: bool = False) -> bool:
         """With the job token, a run may only be changed with its key.
 
         A run without a stored key (logged before keys, or by an older
         logger) may be, while it is queued or live (its process still
         running), and the first key sent becomes its key. The main token
         may change any run; a key it sends is kept for a run without one.
+
+        [queue_refresh]: `soliton queue` updating or ending a queued run. A
+        placeholder from `soliton sbatch` has no key, so the job token may
+        do that without one; a queued run that has a key (`sbatch --id`)
+        still needs it. Returns True for such a keyless refresh, which may
+        only change what Slurm says of the job (see _requeue).
         Raises RunKeyRefused."""
         stored = session.get(RunKeyRow, row.id)
         if writer != "job":
             if stored is None and run_key:
                 session.add(RunKeyRow(run_id=row.id, key_hash=run_key_hash(run_key)))
-            return
-        if queue_refresh:
-            return
+            return False
         if stored is not None:
             if not run_key or not hmac.compare_digest(run_key_hash(run_key), stored.key_hash):
                 raise RunKeyRefused(row.id)
-            return
+            return False
+        if queue_refresh:
+            return not run_key
         if row.status not in ("queued", "live"):
             raise RunKeyRefused(row.id)
         if run_key:
             session.add(RunKeyRow(run_id=row.id, key_hash=run_key_hash(run_key)))
+        return False
 
     @staticmethod
     def _start_job(session: Session, row: RunRow, system: dict | None) -> None:
@@ -624,13 +637,27 @@ class Store:
         return time if time is not None and math.isfinite(time) else None
 
     def _requeue(self, session: Session, row: RunRow, body: RunIn,
-                 now: datetime) -> tuple[dict, list[Change]]:
+                 now: datetime, slurm_only: bool = False) -> tuple[dict, list[Change]]:
         """A queued description for a run that exists: what Slurm now says of
         a waiting job (`soliton queue`), or a job continuing an ended run
         (`soliton sbatch --id`). Only its job changes: the description it
-        logged stays. A run that has started stays as it is."""
+        logged stays. A run that has started stays as it is.
+
+        [slurm_only] (the job token refreshing a placeholder without a key):
+        only the job's state changes (reason, expected start...), not which
+        job it is, its host or anything else, so a leaked job token can't
+        point a placeholder at another job."""
         if row.status == "live":
             return self._run_json(session, row), []
+        if slurm_only:
+            system = session.get(RunSystemRow, row.id)
+            if system is not None:
+                old = _slurm(system)
+                fresh = {key: value for key, value in _slurm_of(body.system).items()
+                         if key not in _SLURM_IDENTITY}
+                system.info = {**system.info, "slurm": {**old, **fresh}}
+            session.flush()
+            return self._run_json(session, row), [_change(row, "updated")]
         if row.status != "queued":
             row.status, row.status_message, row.ended_at = "queued", None, None
             row.lost_contact = False
@@ -648,11 +675,12 @@ class Store:
         return self._run_json(session, row), [_change(row, "updated")]
 
     def _take_over_queued(self, session: Session, run_id: str,
-                          system: dict | None) -> list[Change]:
+                          system: dict | None, writer: str = "main") -> list[Change]:
         """Deletes the queued placeholders (`soliton sbatch`) of the Slurm job
         a new run started in: the run takes their place, with the tags and
         note written on them while the job waited, and the board cards that
-        linked to them."""
+        linked to them. With the job token, never a queued run that has a
+        key of its own (one that `soliton sbatch --id` continues)."""
         slurm = _slurm_of(system)
         jobs = {str(slurm[key]) for key in ("jobId", "arrayJobId") if slurm.get(key)}
         if not jobs:
@@ -663,6 +691,8 @@ class Store:
             if queued.id == run_id or str(theirs.get("jobId")) not in jobs:
                 continue
             if theirs.get("cluster") and slurm.get("cluster") and theirs["cluster"] != slurm["cluster"]:
+                continue
+            if writer == "job" and session.get(RunKeyRow, queued.id) is not None:
                 continue
             changes.append(_change(queued, "deleted"))
             self._carry_notes(session, queued.id, run_id)
@@ -1011,6 +1041,17 @@ class Store:
         big database. A table it can't lock within a while (a long
         transaction holds it) is left for next time."""
         engine = self._sessions.kw["bind"]
+        if engine.dialect.name == "postgresql":
+            # The estimate leaves out tables never analysed (no statistics
+            # yet), which the rewrite then analyses: "before" would read low,
+            # even below "after". A sampled ANALYZE first is quick.
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+                for table in Base.metadata.sorted_tables:
+                    try:
+                        connection.exec_driver_sql(
+                            f"ANALYZE {connection.dialect.identifier_preparer.quote(table.name)}")
+                    except DBAPIError:
+                        log.warning("Couldn't analyse %s", table.name, exc_info=True)
         before = self._database_size()
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
             if engine.dialect.name == "sqlite":
@@ -1039,7 +1080,8 @@ class Store:
         with self._sessions.begin() as session:
             row = self._find(session, run_id)
             # `soliton queue` ending a queued job that left the queue
-            # (cancelled, failed) knows no run keys.
+            # (cancelled, failed): a placeholder from `soliton sbatch` has
+            # no key (see _check_writer).
             refresh = row.status == "queued" and all(isinstance(e, StatusEvent) for e in events)
             self._check_writer(session, row, writer, run_key, queue_refresh=refresh)
             layers = {layer.name: layer for layer in session.scalars(

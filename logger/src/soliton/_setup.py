@@ -21,6 +21,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import secrets
 import shlex
 import sys
 import urllib.error
@@ -136,8 +137,11 @@ def write_private(path: Path, text: str) -> None:
     """Replaces [path] with [text], readable by its owner only from the
     first byte (a temporary file, renamed over it)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # A name no one can guess, made new (never an existing file, or a link
+    # someone planted in a shared folder to catch the token).
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(temporary, flags, 0o600)
     try:
         with os.fdopen(descriptor, "w") as file:
             file.write(text)

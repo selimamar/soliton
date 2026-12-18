@@ -45,7 +45,11 @@ class AgentsScreen extends ConsumerWidget {
       ),
       body: LayoutBuilder(
         builder: (context, constraints) => ListView(
-          padding: centeredPadding(constraints.maxWidth, const EdgeInsets.all(16)),
+          padding: centeredPadding(
+            constraints.maxWidth,
+            const EdgeInsets.all(16),
+            safeArea: MediaQuery.paddingOf(context),
+          ),
           children: [
             Text(
               'Give your coding agent the Soliton skill, so it adds monitoring by itself, and '

@@ -134,6 +134,15 @@ class AgentStore:
             session.delete(row)
             return True
 
+    def delete_all_tokens(self) -> int:
+        """Revokes every agent token (a new main token, in case the old one
+        made some). Returns how many there were."""
+        with self._sessions.begin() as session:
+            rows = session.scalars(select(AgentTokenRow)).all()
+            for row in rows:
+                session.delete(row)
+            return len(rows)
+
     def agent_for(self, token: str) -> Agent | None:
         """The agent this token was made for, or None."""
         if not token.startswith("sa_"):

@@ -4,7 +4,10 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Debug builds may use plain http:// (e.g. a server on your laptop).
-         Release builds need https://. -->
+    <!-- Debug builds may use plain http:// through Android's own networking
+         (e.g. a server on your laptop). Dart's HTTP client, which the app
+         uses, ignores this setting in every build: the app itself asks
+         before sending the token over http:// to an address off your
+         network (ServerConnection.isOnLocalNetwork). -->
     <application android:usesCleartextTraffic="true"/>
 </manifest>

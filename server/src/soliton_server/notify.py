@@ -12,12 +12,27 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, urlunsplit
 
 from .store import Change
 
 log = logging.getLogger(__name__)
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuses redirects: urllib would resend the ntfy token to wherever one
+    points (another host, or plain http), as the logger's own requests
+    don't either."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code,
+                                     f"ntfy redirects to {newurl}: use that address; the "
+                                     "token wasn't sent there", headers, fp)
+
+
+_opener = urllib.request.build_opener(_NoRedirects)
 
 
 class NtfyNotifier:
@@ -114,7 +129,7 @@ class NtfyNotifier:
         if self._token:
             request.add_header("Authorization", f"Bearer {self._token}")
         try:
-            with urllib.request.urlopen(request, timeout=10):
+            with _opener.open(request, timeout=10):
                 pass
         except OSError as error:
             log.warning("Push notification failed: %s", error)

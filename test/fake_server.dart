@@ -171,7 +171,14 @@ class FakeServer {
       }
       if (path.sublist(1) case ['token', 'rotate'] when request.method == 'POST') {
         token = 'rotated-${++tokensRotated}';
-        return _json({'token': token});
+        final body = request.body.isEmpty ? null : jsonDecode(request.body);
+        final revoke = body is Map && body['revokeOthers'] == true;
+        final hadJobToken = jobToken ?? false;
+        if (revoke && jobToken != null) jobToken = false;
+        return _json({
+          'token': token,
+          'revoked': {'agentTokens': 0, 'jobToken': revoke && hadJobToken},
+        });
       }
       if (path.sublist(1) case ['job-token'] when jobToken != null) {
         if (request.method == 'POST') {

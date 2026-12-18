@@ -112,6 +112,9 @@ data, not read your runs, change tags and notes or delete anything. Use it as
 `SOLITON_TOKEN` on clusters and keep the main token on your own devices.
 If the main token may have leaked, **New main token** there replaces it: the
 old one stops working everywhere, and this device switches to the new one.
+Tick **Also revoke agents' tokens and the job token** if someone else may
+have had it: they could have made those, which a new main token alone
+leaves working.
 
 ## 4. Make your computations report
 

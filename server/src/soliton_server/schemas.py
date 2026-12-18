@@ -437,8 +437,11 @@ class ImageEvent(_In):
         if width > IMAGE_MAX_SIDE or height > IMAGE_MAX_SIDE:
             raise ValueError(f"the image is {width} x {height}: at most {IMAGE_MAX_SIDE} "
                              "pixels a side")
-        if self.format == "png" and not (width and height):
-            raise ValueError("data is not a PNG file")
+        if not (width and height):
+            # No size found (a JPEG without a frame header), or a zero one
+            # (a JPEG may leave its height to later): the limit above can't
+            # be checked, so it isn't taken.
+            raise ValueError(f"data is not a {self.format.upper()} file with a size")
         self.width, self.height = width, height
         return self
 
@@ -568,6 +571,14 @@ class BoardCardPatch(_In):
 
 AgentProvider = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
 AgentProject = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+class RotateTokenIn(_In):
+    """New main token (the app's Settings → Advanced security)."""
+
+    # Also revoke every agent token and the job token: whoever had the old
+    # main token could have made some of their own.
+    revokeOthers: bool = False
 
 
 class AgentTokenIn(_In):

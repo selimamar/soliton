@@ -124,6 +124,8 @@ class _TagDialogState extends ConsumerState<_TagDialog> {
         if (!widget.taken.contains(tag.toLowerCase())) tag,
     ];
     return AlertDialog(
+      // Scrolls rather than overflow when a phone's keyboard is up.
+      scrollable: true,
       title: const Text('Add a tag'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -212,6 +214,8 @@ class _NoteDialogState extends State<_NoteDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      // Scrolls rather than overflow when a phone's keyboard is up.
+      scrollable: true,
       title: const Text('Note'),
       content: SizedBox(
         width: 480,

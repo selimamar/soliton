@@ -77,7 +77,7 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
           title: const Text('New main token'),
           subtitle: const Text(
             'If the main token may have leaked: it stops working everywhere, and this device '
-            'switches to the new one.',
+            "switches to the new one. Agents' tokens and the job token can go with it.",
           ),
           enabled: supported && !_busy,
           onTap: _rotateMainToken,
@@ -87,18 +87,24 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
   }
 
   Future<void> _rotateMainToken() async {
-    if (!await _confirm(
-      title: 'Make a new main token?',
-      message:
-          'The current main token stops working at once: on your other devices and in any job '
-          'script still using it, until you enter the new one. This device switches by itself.',
-      action: 'Make new token',
-    )) {
-      return;
-    }
+    final revokeOthers = await showDialog<bool>(
+      context: context,
+      builder: (_) => const _RotateDialog(),
+    );
+    if (revokeOthers == null) return;
     final connection = ref.read(connectionProvider);
-    final token = await _call((client) => client.rotateToken());
-    if (token == null || connection == null || !mounted) return;
+    final result = await _call((client) => client.rotateToken(revokeOthers: revokeOthers));
+    if (result == null || connection == null || !mounted) return;
+    final token = result.token;
+    final others = switch ((revokeOthers, result.revoked)) {
+      (true, true) =>
+        " Agents' tokens and the job token were revoked too: make new ones for those you "
+            'still use.',
+      (true, false) =>
+        " This server is too old to revoke agents' tokens and the job token: remove them "
+            'yourself (Settings → Agents, and the job token switch above).',
+      _ => '',
+    };
     final rotated = ServerConnection.parse(connection.address, token);
     if (rotated != null) ref.read(serversProvider.notifier).connect(rotated);
     await showDialog<void>(
@@ -109,7 +115,7 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
         message:
             'This device now uses it. Enter it on your other devices (Settings → Server), and '
             'wherever else the old one was (the token file of a server you start by hand, a job '
-            "script without the job token): the old one doesn't work anymore.",
+            "script without the job token): the old one doesn't work anymore.$others",
       ),
     );
   }
@@ -190,6 +196,55 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
         ),
       ) ??
       false;
+}
+
+/// Asks before making a new main token, and whether to revoke the agents'
+/// tokens and the job token with it: whoever had the old main token could
+/// have made some of their own, which a new main token alone leaves working.
+/// Pops true or false (revoke them or not), or null when cancelled.
+class _RotateDialog extends StatefulWidget {
+  const _RotateDialog();
+
+  @override
+  State<_RotateDialog> createState() => _RotateDialogState();
+}
+
+class _RotateDialogState extends State<_RotateDialog> {
+  bool _revokeOthers = false;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Make a new main token?'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'The current main token stops working at once: on your other devices and in any job '
+          'script still using it, until you enter the new one. This device switches by itself.',
+        ),
+        const SizedBox(height: 8),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _revokeOthers,
+          onChanged: (value) => setState(() => _revokeOthers = value ?? false),
+          title: const Text("Also revoke agents' tokens and the job token"),
+          subtitle: const Text(
+            'If someone else had the main token, they could have made these. Agents and jobs '
+            'then need new ones.',
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      TextButton(
+        onPressed: () => Navigator.pop(context, _revokeOthers),
+        child: const Text('Make new token'),
+      ),
+    ],
+  );
 }
 
 /// A new token, shown this once (the server keeps only its hash), with

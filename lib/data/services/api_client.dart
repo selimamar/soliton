@@ -179,8 +179,17 @@ class ApiClient {
 
   /// A new main token, replacing the current one, which stops working at
   /// once (on every device and in every script using it). Shown this once.
-  Future<String> rotateToken() async {
-    if (await postJson('/token/rotate') case {'token': final String token}) return token;
+  /// With [revokeOthers], every agent token and the job token stop working
+  /// too; [revoked] says whether the server did (one from before the
+  /// option ignores it).
+  Future<({String token, bool revoked})> rotateToken({bool revokeOthers = false}) async {
+    final reply = await postJson(
+      '/token/rotate',
+      body: revokeOthers ? {'revokeOthers': true} : null,
+    );
+    if (reply case {'token': final String token}) {
+      return (token: token, revoked: revokeOthers && reply['revoked'] is Map);
+    }
     throw const ServerErrorException(200);
   }
 
@@ -220,20 +229,34 @@ class ApiClient {
   /// transaction): the server keeps any that is live or queued by now.
   /// Returns how many went and about how many bytes that freed (null when
   /// not known). A server from before the endpoint (404) gets them one at
-  /// a time instead (`DELETE /api/runs/<id>`), stopping at the first error.
+  /// a time instead (`DELETE /api/runs/<id>`), skipping any already gone and
+  /// stopping at any other error.
   Future<({int deleted, int? freed})> deleteRuns(List<String> runIds) async {
     if (runIds.isEmpty) return (deleted: 0, freed: 0);
     try {
-      final reply = await postJson('/storage/delete', body: {'runIds': runIds});
+      // Hundreds of runs in one transaction can take longer than the usual
+      // wait: giving up early would report a delete that went through as
+      // failed.
+      final reply = await postJson(
+        '/storage/delete',
+        body: {'runIds': runIds},
+        timeout: compactTimeout,
+      );
       if (reply case {'deleted': final num deleted, 'freed': final num freed}) {
         return (deleted: deleted.toInt(), freed: freed.toInt());
       }
       throw const ServerErrorException(200);
     } on NotFoundException {
+      var deleted = 0;
       for (final id in runIds) {
-        await delete('/runs/${Uri.encodeComponent(id)}');
+        try {
+          await delete('/runs/${Uri.encodeComponent(id)}');
+          deleted++;
+        } on NotFoundException {
+          // Already gone (deleted elsewhere meanwhile): the rest still go.
+        }
       }
-      return (deleted: runIds.length, freed: null);
+      return (deleted: deleted, freed: null);
     }
   }
 

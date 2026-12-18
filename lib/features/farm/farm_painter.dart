@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data' show Float32List;
 import 'dart:ui' show PointMode;
 
 import 'package:flutter/semantics.dart' show SemanticsProperties;
@@ -478,7 +479,10 @@ class FarmScenePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(FarmScenePainter old) =>
-      old.layout.size != layout.size ||
+      // The world makes a new layout only when something moved: the size,
+      // the bottom inset, or the nest growing for more eggs (which the
+      // size alone misses, leaving the old nest drawn).
+      !identical(old.layout, layout) ||
       old.season != season ||
       old.palette.ground != palette.ground ||
       old.palette.style != palette.style ||
@@ -510,19 +514,27 @@ Path _blob(Rect r) {
 }
 
 /// Strokes [path] as dashes of [dash] with [gap] between (a short [dash]
-/// and round caps make dots).
+/// and round caps make dots), in a single draw. With a [key] naming the
+/// shape, the dashes are cut once and reused.
 void drawDashed(
   Canvas canvas,
   Path path,
   Paint paint, {
   required double dash,
   required double gap,
+  Object? key,
 }) {
+  if (key != null) {
+    canvas.drawPath(_dashedPath(key, () => path, dash, gap), paint);
+    return;
+  }
+  final out = Path();
   for (final metric in path.computeMetrics()) {
     for (var d = 0.0; d < metric.length; d += dash + gap) {
-      canvas.drawPath(metric.extractPath(d, math.min(d + dash, metric.length)), paint);
+      out.addPath(metric.extractPath(d, math.min(d + dash, metric.length)), Offset.zero);
     }
   }
+  canvas.drawPath(out, paint);
 }
 
 /// Parses the few SVG path commands the shapes below use (M, L, H, C, Q
@@ -598,13 +610,43 @@ abstract final class _Shapes {
 }
 
 /// Text painters for the labels, laid out once per string.
+///
+/// A [halo] (Ink's outline in the page colour) is part of the key as a
+/// colour, not as a `Paint` in the style: `Paint` has no value equality, so
+/// a fresh one each frame would never find its painter and the cache would
+/// grow by every label, every frame.
 class FarmTextCache {
-  final _painters = <(String, TextStyle), TextPainter>{};
+  final _painters = <(String, TextStyle, Color?), TextPainter>{};
 
-  TextPainter get(String text, TextStyle style) => _painters[(text, style)] ??= TextPainter(
-    text: TextSpan(text: text, style: style),
-    textDirection: TextDirection.ltr,
-  )..layout();
+  /// More than any farm shows at once; past it, the cache starts afresh
+  /// rather than grow without end (e.g. many percentages over a long day).
+  static const _limit = 600;
+
+  TextPainter get(String text, TextStyle style, {Color? halo}) {
+    final key = (text, style, halo);
+    final cached = _painters[key];
+    if (cached != null) return cached;
+    if (_painters.length >= _limit) clear();
+    return _painters[key] = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: halo == null
+            ? style
+            : style.copyWith(
+                foreground: Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = 3.5
+                  ..strokeJoin = StrokeJoin.round
+                  ..color = halo,
+              ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+  }
+
+  /// How many painters are kept (for tests).
+  @visibleForTesting
+  int get length => _painters.length;
 
   void clear() {
     for (final painter in _painters.values) {
@@ -612,6 +654,26 @@ class FarmTextCache {
     }
     _painters.clear();
   }
+}
+
+/// Dashed outlines, worked out once per shape: measuring a path and cutting
+/// it into dashes every frame costs more than drawing it.
+final _dashes = <(Object, double, double), Path>{};
+
+/// [path] cut into dashes of [dash] with [gap] between, as one path.
+/// [key] names the shape (e.g. its rectangle) so it's only cut once.
+Path _dashedPath(Object key, Path Function() path, double dash, double gap) {
+  final k = (key, dash, gap);
+  final cached = _dashes[k];
+  if (cached != null) return cached;
+  if (_dashes.length > 64) _dashes.clear();
+  final out = Path();
+  for (final metric in path().computeMetrics()) {
+    for (var d = 0.0; d < metric.length; d += dash + gap) {
+      out.addPath(metric.extractPath(d, math.min(d + dash, metric.length)), Offset.zero);
+    }
+  }
+  return _dashes[k] = out;
 }
 
 /// Paints the ducks, eggs, flying shell and labels; repaints whenever the
@@ -657,8 +719,10 @@ class FarmCreaturesPainter extends CustomPainter {
     ]..sort((a, b) => a.position.dy.compareTo(b.position.dy));
     for (final duck in standing) {
       if (duck.show == DuckShow.behind) {
-        // A herd's silhouettes, faded behind its leader.
-        canvas.saveLayer(null, Paint()..color = const Color(0x73000000));
+        // A herd's silhouettes, faded behind its leader. The layer is only
+        // as big as the animal: an unbounded one is a whole-screen
+        // offscreen pass per silhouette, every frame.
+        canvas.saveLayer(_bounds(duck), _faded);
         _duck(canvas, duck);
         canvas.restore();
       } else {
@@ -722,17 +786,31 @@ class FarmCreaturesPainter extends CustomPainter {
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
+    // Rain is the most numerous weather: all its streaks go in one draw.
+    final rain = world.flakes.where((f) => f.kind == FlakeKind.rain).toList();
+    if (rain.isNotEmpty) {
+      final points = Float32List(rain.length * 4);
+      for (final (i, f) in rain.indexed) {
+        points
+          ..[i * 4] = f.position.dx
+          ..[i * 4 + 1] = f.position.dy
+          ..[i * 4 + 2] = f.position.dx - 1.6
+          ..[i * 4 + 3] = f.position.dy + 9;
+      }
+      canvas.drawRawPoints(
+        PointMode.lines,
+        points,
+        Paint()
+          ..color = (ink ? p.waterMark : const Color(0xFF6E8FAE)).withValues(alpha: 0.7)
+          ..strokeWidth = ink ? 0.9 : 1.3
+          ..strokeCap = StrokeCap.round,
+      );
+    }
     for (final f in world.flakes) {
       final at = f.position;
       switch (f.kind) {
         case FlakeKind.rain:
-          canvas.drawLine(
-            at,
-            at.translate(-1.6, 9),
-            stroke
-              ..color = (ink ? p.waterMark : const Color(0xFF6E8FAE)).withValues(alpha: 0.7)
-              ..strokeWidth = ink ? 0.9 : 1.3,
-          );
+          break; // Drawn above, all at once.
         case FlakeKind.petal:
           canvas
             ..save()
@@ -900,6 +978,7 @@ class FarmCreaturesPainter extends CustomPainter {
         ..strokeWidth = p.style == AppStyle.paper ? 2 : 1,
       dash: 7,
       gap: 4,
+      key: fence,
     );
   }
 
@@ -1019,23 +1098,28 @@ class FarmCreaturesPainter extends CustomPainter {
     at = at.translate(centred ? -painter.width / 2 : 0, above ? -painter.height : 0);
     if (p.style == AppStyle.ink) {
       // A halo in the page colour keeps the label readable over anything.
-      text
-          .get(
-            s,
-            style.copyWith(
-              foreground: Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 3.5
-                ..strokeJoin = StrokeJoin.round
-                ..color = p.ground,
-            ),
-          )
-          .paint(canvas, at);
+      text.get(s, style, halo: p.ground).paint(canvas, at);
     }
     painter.paint(canvas, at);
   }
 
   FarmPalette get p => palette;
+
+  static final _faded = Paint()..color = const Color(0x73000000);
+
+  /// Generously around everything [_duck] draws for [duck]: its shadow or
+  /// ripple, legs, a raised head, a hop out of the egg.
+  static Rect _bounds(FarmDuck duck) {
+    final s = duck.scale * 1.4;
+    final a = duck.animal;
+    final half = a.width * 0.85 + 12;
+    return Rect.fromLTRB(
+      duck.position.dx - half * s,
+      duck.position.dy - (a.head.dy + 24) * s,
+      duck.position.dx + half * s,
+      duck.position.dy + 16 * s,
+    );
+  }
 
   /// Shadows fall west in the morning and east in the evening, and grow
   /// long as the sun gets low.
@@ -1262,7 +1346,7 @@ class FarmCreaturesPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = p.style == AppStyle.lab ? 1.1 : 1;
       if (egg.crashed && p.style == AppStyle.ink) {
-        drawDashed(canvas, _Shapes.shell, outline, dash: 2.5, gap: 2);
+        drawDashed(canvas, _Shapes.shell, outline, dash: 2.5, gap: 2, key: _Shapes.shell);
       } else {
         canvas.drawPath(_Shapes.shell, outline);
       }

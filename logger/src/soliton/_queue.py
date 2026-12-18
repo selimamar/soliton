@@ -207,6 +207,8 @@ def refresh(client, run: Runner = subprocess.run, now: Optional[datetime] = None
     one squeue call (your jobs on this cluster); a job no longer there ends
     as sacct says, if it was this cluster's. Jobs in [skip] are left alone.
     Returns how many it looked at."""
+    from ._upload import UploadError
+
     waiting = [r for r in client.get_runs(status="queued")
                if r.get("status") == "queued"
                and ((r.get("system") or {}).get("slurm") or {}).get("jobId")
@@ -220,7 +222,26 @@ def refresh(client, run: Runner = subprocess.run, now: Optional[datetime] = None
             _refresh_one(client, r, jobs, run, now, say)
         except LookupError:
             pass  # Gone meanwhile: its job started and its run took its place.
+        except UploadError as error:
+            # With the job token, a queued run that has a key (`soliton
+            # sbatch --id`) needs it: from another folder, it isn't ours to
+            # change. The others still get their turn.
+            say(f"{r['name']}: not updated ({error})")
     return len(waiting)
+
+
+def _saved_key(run_id: str) -> Optional[str]:
+    """The key of run [run_id] if a job from this folder made one
+    (`soliton sbatch --id`), without making one."""
+    from pathlib import Path
+
+    from ._upload import KEY_FILE
+
+    path = Path(os.environ.get("SOLITON_DIR") or "soliton-runs") / run_id / KEY_FILE
+    try:
+        return path.read_text().strip() or None
+    except (OSError, ValueError):
+        return None
 
 
 def _refresh_one(client, r: dict, jobs: Dict[str, Dict[str, str]], run: Runner,
@@ -235,7 +256,7 @@ def _refresh_one(client, r: dict, jobs: Dict[str, Dict[str, str]], run: Runner,
         client.put_run(r["id"], {**queued_run(slurm, r["name"], r.get("project", ""),
                                               r.get("host"), r["system"].get("agent")),
                                  "startedAt": slurm.get("submitTime") or r.get("startedAt"),
-                                 "updateOnly": True})
+                                 "updateOnly": True}, _saved_key(r["id"]))
         reason = f" ({slurm['reason']})" if slurm.get("reason") else ""
         say(f"{r['name']} (job {job}): {slurm.get('state', 'PENDING').lower()}{reason}")
         return
@@ -251,7 +272,7 @@ def _refresh_one(client, r: dict, jobs: Dict[str, Dict[str, str]], run: Runner,
     event = {"type": "status", "status": status, "message": message}
     if state and state.startswith("CANCELLED"):
         event["notify"] = False  # You cancelled it: nothing to alert you about.
-    client.post_events(r["id"], [event])
+    client.post_events(r["id"], [event], _saved_key(r["id"]))
     say(f"{r['name']} (job {job}): {message}")
 
 

@@ -24,7 +24,11 @@ class SettingsScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Settings')),
       body: LayoutBuilder(
         builder: (context, constraints) => ListView(
-          padding: centeredPadding(constraints.maxWidth, const EdgeInsets.symmetric(vertical: 8)),
+          padding: centeredPadding(
+            constraints.maxWidth,
+            const EdgeInsets.symmetric(vertical: 8),
+            safeArea: MediaQuery.paddingOf(context),
+          ),
           children: [
             const _SectionHeader('Appearance'),
             Padding(

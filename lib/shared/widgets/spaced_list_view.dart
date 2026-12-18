@@ -11,9 +11,24 @@ const maxContentWidth = 720.0;
 /// [padding] plus the horizontal space that centres a [maxContentWidth]
 /// column in [width]. The list itself stays full width, so it still scrolls
 /// from anywhere in the window and its scrollbar stays at the edge.
-EdgeInsetsGeometry centeredPadding(double width, EdgeInsetsGeometry padding) {
+///
+/// [safeArea] (`MediaQuery.paddingOf`) keeps the last item clear of an
+/// iPhone's home indicator or Android's gesture bar, and the sides clear of
+/// a notch in landscape: a list given its own padding doesn't add it.
+EdgeInsetsGeometry centeredPadding(
+  double width,
+  EdgeInsetsGeometry padding, {
+  EdgeInsets safeArea = EdgeInsets.zero,
+}) {
   final extra = math.max(0.0, (width - maxContentWidth) / 2);
-  return padding.add(EdgeInsets.symmetric(horizontal: extra));
+  return padding.add(
+    EdgeInsets.fromLTRB(
+      math.max(extra, safeArea.left),
+      0,
+      math.max(extra, safeArea.right),
+      safeArea.bottom,
+    ),
+  );
 }
 
 /// A padded [ListView] with equal vertical spacing between its children,
@@ -37,7 +52,11 @@ class SpacedListView extends StatelessWidget {
     return StyleBackground(
       child: LayoutBuilder(
         builder: (context, constraints) => ListView.separated(
-          padding: centeredPadding(constraints.maxWidth, padding),
+          padding: centeredPadding(
+            constraints.maxWidth,
+            padding,
+            safeArea: MediaQuery.paddingOf(context),
+          ),
           physics: physics,
           itemCount: children.length,
           separatorBuilder: (context, index) => SizedBox(height: spacing),

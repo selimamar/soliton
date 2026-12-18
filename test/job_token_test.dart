@@ -89,6 +89,27 @@ void main() {
     expect(jobSwitch(tester).onChanged, isNotNull, reason: 'still connected, with the new token');
   });
 
+  testWidgets('a new main token can revoke the job token with it', (tester) async {
+    await openSettings(tester);
+    await tester.tap(find.text('Separate token for jobs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(server.jobToken, isTrue);
+
+    await tester.tap(find.text('New main token'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Also revoke agents' tokens and the job token"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Make new token'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('were revoked too'), findsOneWidget);
+    expect(server.jobToken, isFalse);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(jobSwitch(tester).value, isFalse);
+  });
+
   testWidgets('an older server says it needs updating', (tester) async {
     server.jobToken = null;
     await openSettings(tester);

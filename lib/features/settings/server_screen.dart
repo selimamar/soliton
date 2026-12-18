@@ -39,12 +39,41 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
     super.dispose();
   }
 
+  /// Plain http to an address that doesn't look like your own network: the
+  /// token would cross the internet readable by anyone on the way.
+  Future<bool> _confirmPlainHttp() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('Send the token unencrypted?'),
+          content: const Text(
+            "This address uses plain http:// and doesn't look like it's on your own network. "
+            'The token, which can read and delete all your runs, would travel unencrypted, '
+            'readable by anyone on the way (public Wi-Fi, the networks in between). Use the '
+            "server's https:// address if it has one.",
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Connect anyway'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
   Future<void> _connect() async {
     final connection = ServerConnection.parse(_address.text, _token.text);
     if (connection == null) {
       setState(() => _error = 'Enter an address like https://runs.example.com, and the token.');
       return;
     }
+    if (connection.isInsecure && !connection.isOnLocalNetwork && !await _confirmPlainHttp()) {
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _checking = true;
       _error = null;
@@ -97,7 +126,11 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
       appBar: AppBar(title: const Text('Servers')),
       body: LayoutBuilder(
         builder: (context, constraints) => ListView(
-          padding: centeredPadding(constraints.maxWidth, const EdgeInsets.all(16)),
+          padding: centeredPadding(
+            constraints.maxWidth,
+            const EdgeInsets.all(16),
+            safeArea: MediaQuery.paddingOf(context),
+          ),
           children: [
             if (list.servers.isNotEmpty) ...[
               _ServerListCard(list: list, onDisconnect: _disconnect),

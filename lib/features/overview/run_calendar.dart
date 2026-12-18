@@ -556,6 +556,10 @@ class YearHeatmap extends StatefulWidget {
 class _YearHeatmapState extends State<YearHeatmap> {
   final _scroll = ScrollController();
 
+  /// The year whose first view has been scrolled to today: only once, so a
+  /// rebuild (a tap on a day) doesn't snap back from January.
+  int? _focusedYear;
+
   @override
   void dispose() {
     _scroll.dispose();
@@ -585,15 +589,14 @@ class _YearHeatmapState extends State<YearHeatmap> {
         builder: (context, constraints) {
           final layout = YearHeatmapLayout(widget.year, constraints.maxWidth);
           final overflow = layout.width - constraints.maxWidth;
-          if (overflow > 0) {
+          if (overflow > 0 && _focusedYear != widget.year) {
             // Start with today (or the year's last weeks) in view.
+            _focusedYear = widget.year;
             final focus = widget.today.year == widget.year
                 ? layout.rectOf(widget.today).center.dx - constraints.maxWidth / 2
                 : overflow;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (_scroll.hasClients && _scroll.offset == 0) {
-                _scroll.jumpTo(focus.clamp(0, overflow));
-              }
+              if (_scroll.hasClients) _scroll.jumpTo(focus.clamp(0, overflow));
             });
           }
           final map = GestureDetector(

@@ -135,6 +135,10 @@ class _Link {
   /// Runs out when the server has been silent too long.
   Timer? silenceTimer;
 
+  /// Gives up on a connection that takes too long to open (see
+  /// [LiveUpdates.connectLimit]).
+  Timer? connectTimer;
+
   /// When the server was last heard from (the wall clock).
   DateTime? lastHeard;
 
@@ -149,6 +153,8 @@ class _Link {
   void close() {
     silenceTimer?.cancel();
     silenceTimer = null;
+    connectTimer?.cancel();
+    connectTimer = null;
     subscription?.cancel().ignore();
     subscription = null;
     socket?.close();
@@ -168,6 +174,9 @@ class LiveUpdates extends Notifier<LiveStatus> {
   /// No message for this long (the server pings every 25 s): the
   /// connection is gone, even if it never said so.
   static const silenceLimit = Duration(seconds: 60);
+
+  /// Opening a connection that takes longer is given up and retried.
+  static const connectLimit = Duration(seconds: 10);
 
   /// Back on screen after this long without a message, the connection is
   /// replaced at once rather than waiting out [silenceLimit].
@@ -241,12 +250,23 @@ class LiveUpdates extends Notifier<LiveStatus> {
   Future<void> _open(_Link link, int generation) async {
     final epoch = ++link.epoch;
     bool current() => generation == _generation && epoch == link.epoch;
+    // Without a limit, a phone that moved networks (Wi-Fi to cellular, the
+    // server on the LAN) waits out the system's TCP timeout, one to two
+    // minutes, "connecting" all along. A socket that opens after all is
+    // closed, as this attempt is no longer current.
+    link.connectTimer?.cancel();
+    link.connectTimer = Timer(connectLimit, () {
+      if (!current()) return;
+      link.epoch++;
+      _retryLater(link, generation);
+    });
     try {
       final socket = await ref.read(liveSocketConnectorProvider)(link.connection.liveUri);
       if (!current()) {
         socket.close();
         return;
       }
+      link.connectTimer?.cancel();
       link.socket = socket;
       link.subscription = socket.messages.listen(
         (text) {
@@ -260,7 +280,10 @@ class LiveUpdates extends Notifier<LiveStatus> {
       _heard(link, generation);
       socket.send(jsonEncode({'type': 'auth', 'token': link.connection.token}));
     } catch (_) {
-      if (current()) _retryLater(link, generation);
+      if (current()) {
+        link.connectTimer?.cancel();
+        _retryLater(link, generation);
+      }
     }
   }
 

@@ -1504,11 +1504,17 @@ def test_wrong_tokens_from_one_address_are_throttled(app):
         for _ in range(AUTH_FAILURES_ALLOWED):
             wrong = anonymous.get("/api/runs", headers={"Authorization": "Bearer guess-0123456789"})
             assert wrong.status_code == 401
-        # Then even the right token gets 429: a guesser can't tell it found one.
-        throttled = anonymous.get("/api/runs", headers=AUTH)
+        # Then wrong tokens get 429...
+        throttled = anonymous.get("/api/runs", headers={"Authorization": "Bearer guess-9876543210"})
         assert throttled.status_code == 429
         assert throttled.headers["Retry-After"] == "60"
         assert anonymous.get("/api/health").status_code == 200
+        # ...but the right one still gets in: a cluster's jobs share one
+        # address, and one job with an old token mustn't lock out the rest.
+        assert anonymous.get("/api/runs", headers=AUTH).status_code == 200
+        with anonymous.websocket_connect("/api/live") as ws:
+            ws.send_json({"type": "auth", "token": TOKEN})
+            assert ws.receive_json()["type"] == "ready"
 
 
 def test_an_empty_bearer_token_is_never_accepted(client):
@@ -1572,16 +1578,86 @@ def test_runs_from_before_keys_stay_writable_only_while_running(app, client):
 
 def test_soliton_queue_updates_queued_jobs_without_their_keys(app, client):
     token = client.post("/api/job-token").json()["token"]
-    queued = {"name": "waiting", "queued": True, "system": {"slurm": {"jobId": "42"}}}
-    key = {"X-Run-Key": "sbatch-made-this-0123456789"}
+    queued = {"name": "waiting", "host": "Sherlock", "queued": True,
+              "system": {"slurm": {"jobId": "42"}}}
     with job_client(app, token) as job:
-        assert job.put("/api/runs/q", json=queued, headers=key).status_code == 200
-        refresh = {**queued, "updateOnly": True, "system": {"slurm": {"jobId": "42", "reason": "Priority"}}}
+        # `soliton sbatch` makes a placeholder without a key.
+        assert job.put("/api/runs/q", json=queued).status_code == 200
+        refresh = {**queued, "updateOnly": True, "host": "elsewhere",
+                   "system": {"slurm": {"jobId": "999", "reason": "Priority"}, "gpu": "x"}}
         assert job.put("/api/runs/q", json=refresh).status_code == 200
+        run = client.get("/api/runs/q").json()
+        # Only what Slurm says of the job changes: not which job it is.
+        assert run["system"]["slurm"] == {"jobId": "42", "reason": "Priority"}
+        assert run["host"] == "Sherlock" and "gpu" not in run["system"]
         cancelled = {"events": [{"type": "status", "status": "crashed", "message": "Cancelled"}]}
         assert job.post("/api/runs/q/events", json=cancelled).status_code == 200
         # But not the description itself, nor once it ended.
         assert job.put("/api/runs/q", json={"name": "x"}).status_code == 403
+
+
+def test_a_queued_run_with_a_key_needs_it_even_for_soliton_queue(app, client):
+    token = client.post("/api/job-token").json()["token"]
+    queued = {"name": "continued", "queued": True, "system": {"slurm": {"jobId": "42"}}}
+    key = {"X-Run-Key": "sbatch-id-made-this-0123456789"}
+    cancelled = {"events": [{"type": "status", "status": "crashed", "message": "Cancelled"}]}
+    with job_client(app, token) as job:
+        assert job.put("/api/runs/q", json=queued, headers=key).status_code == 200
+        refresh = {**queued, "updateOnly": True, "system": {"slurm": {"jobId": "7"}}}
+        assert job.put("/api/runs/q", json=refresh).status_code == 403
+        assert job.post("/api/runs/q/events", json=cancelled).status_code == 403
+        assert client.get("/api/runs/q").json()["status"] == "queued"
+        assert job.put("/api/runs/q", json=refresh, headers=key).status_code == 200
+        assert job.post("/api/runs/q/events", json=cancelled, headers=key).status_code == 200
+
+
+def test_a_job_token_cant_take_over_a_queued_run_with_a_key(app, client):
+    token = client.post("/api/job-token").json()["token"]
+    slurm = {"slurm": {"jobId": "77"}}
+    key = {"X-Run-Key": "the-owners-key-0123456789"}
+    with job_client(app, token) as job:
+        assert job.put("/api/runs/mine", json={"name": "mine", "queued": True, "system": slurm},
+                       headers=key).status_code == 200
+    client.patch("/api/runs/mine", json={"tags": ["secret"], "notes": "private note"})
+    with job_client(app, token) as job:
+        reply = job.put("/api/runs/thief", json={"name": "thief", "system": slurm},
+                        headers={"X-Run-Key": "thiefs-key-0123456789"})
+        assert reply.status_code == 200
+        assert "private note" not in reply.text and "secret" not in reply.text
+    mine = client.get("/api/runs/mine").json()
+    assert mine["status"] == "queued" and mine["notes"] == "private note"
+
+
+def test_a_job_token_reads_nothing_back_from_what_it_writes(app, client):
+    token = client.post("/api/job-token").json()["token"]
+    create_run(client, "user-run", datasets=["ns2d"])
+    client.put("/api/datasets/ns2d", json={"name": "ns2d"})
+    queue_job(client)
+    client.patch("/api/runs/queued-555", json={"tags": ["secret"], "notes": "private note"})
+    with job_client(app, token) as job:
+        listed = job.get("/api/runs", params={"status": "queued"})
+        assert listed.status_code == 200
+        [queued] = listed.json()
+        assert queued["system"]["slurm"]["jobId"]
+        assert "notes" not in queued and "tags" not in queued and "hyperparameters" not in queued
+        dataset = job.put("/api/datasets/ns2d", json={"name": "ns2d", "madeBy": "user-run"})
+        assert dataset.status_code == 200 and dataset.json() == {"id": "ns2d"}
+        run = job.put("/api/runs/job-run", json={"name": "job"},
+                      headers={"X-Run-Key": "a-key-0123456789abcdef"})
+        assert run.json() == {"id": "job-run", "status": "live"}
+
+
+def test_a_new_main_token_can_revoke_agent_tokens_and_the_job_token(app, client):
+    job = client.post("/api/job-token").json()["token"]
+    agent = client.post("/api/agent-tokens", json={"name": "minted"}).json()["token"]
+    kept = client.post("/api/token/rotate").json()
+    assert kept["revoked"] == {"agentTokens": 0, "jobToken": False}
+    with job_client(app, kept["token"]) as fresh:
+        reply = fresh.post("/api/token/rotate", json={"revokeOthers": True}).json()
+    assert reply["revoked"] == {"agentTokens": 1, "jobToken": True}
+    with job_client(app, agent) as a, job_client(app, job) as j:
+        assert a.get("/api/runs").status_code == 401
+        assert j.put("/api/runs/x", json={"name": "x"}).status_code == 401
 
 
 def _queries(app, request) -> int:

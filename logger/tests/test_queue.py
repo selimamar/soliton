@@ -167,6 +167,30 @@ def test_soliton_queue_updates_waiting_jobs_and_ends_the_ones_that_left():
     assert len([c for c in slurm.calls if c[0] == "squeue"]) == 1, "one squeue for all"
 
 
+def test_soliton_queue_sends_a_queued_runs_key_when_this_folder_has_it(tmp_path, monkeypatch):
+    from soliton._upload import UploadError
+
+    monkeypatch.setenv("SOLITON_DIR", str(tmp_path))
+    (tmp_path / "continued").mkdir()
+    (tmp_path / "continued" / "key").write_text("the-runs-key-0123456789\n")
+    server = FakeServer([queued("continued", "52340117"), queued("someone-elses", "52340200"),
+                         queued("placeholder", "52340300")])
+    keys = {}
+
+    def put_run(run_id, body, run_key=None):
+        keys[run_id] = run_key
+        if run_id == "someone-elses":
+            raise UploadError("HTTP 403: not this run's key")
+
+    server.put_run = put_run
+    said = []
+    assert refresh(server, FakeSlurm(), now=NOW, say=said.append) == 3
+    assert keys["continued"] == "the-runs-key-0123456789"
+    assert keys["placeholder"] is None, "no key is made up for a placeholder"
+    assert any("someone-elses: not updated" in line for line in said), "and the rest go on"
+    assert not (tmp_path / "placeholder").exists()
+
+
 def test_a_job_squeue_still_lists_as_cancelled_ends():
     """squeue keeps an ended job for a few minutes after scancel."""
     server = FakeServer([queued("cancelled", "52340400")])

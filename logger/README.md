@@ -715,6 +715,10 @@ fno-hires-3fa9c1 ...` shows that run as queued until it goes on.
 `soliton queue` asks `squeue` once about all of your jobs, updates the queued
 ones, and ends those that left the queue without starting, with what `sacct`
 says (cancelled, failed). It doesn't keep running: run it when you check.
+With the job token, a queued run made by `soliton sbatch --id` can only be
+updated with its run key: `soliton queue` sends it from the folder that
+holds `soliton-runs/<id>/key` (where the job runs, usually), and from
+anywhere else says that run wasn't updated and goes on with the rest.
 Slurm often has no start estimate ("Not estimated") until a job nears the
 front of the queue. When the job starts, the app (and ntfy) says so: "fno-hires
 started after 2 h 15 min in the queue". Any Slurm job that waited 10 minutes

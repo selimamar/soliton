@@ -34,6 +34,20 @@ void _reduceMotion(WidgetTester tester) {
 }
 
 void main() {
+  test('labels with a halo are laid out once, not every frame', () {
+    final cache = FarmTextCache();
+    addTearDown(cache.clear);
+    const style = TextStyle(fontSize: 13);
+    const ground = Color(0xFFFAF7F0);
+    final first = cache.get('(a)', style, halo: ground);
+    for (var frame = 0; frame < 120; frame++) {
+      expect(cache.get('(a)', style, halo: ground), same(first));
+      cache.get('(a)', style.copyWith(color: const Color(0xFF000000)));
+    }
+    expect(cache.length, 2);
+    expect(cache.get('(a)', style), isNot(same(first)), reason: 'no halo is another painter');
+  });
+
   test('ducks grow with their parameter count, within bounds', () {
     final sizes = [
       for (final p in [0, 600000, 2400000, 23500000, 1000000000]) FarmWorld.scaleFor(p),

@@ -303,8 +303,10 @@ What it does:
   only its jobs hold), so a leaked job script or env file can't read your
   runs, touch the ones it didn't start, or delete anything; the main token
   stays on your devices. And **New main token**, if
-  the main token may have leaked: the old one stops working everywhere. See
-  the server README. Always on: in a browser, only pages from your own
+  the main token may have leaked: the old one stops working everywhere, and
+  agents' tokens and the job token can go with it. See
+  the server README. The app asks before sending a token over plain
+  `http://` to an address that isn't on your own network. Always on: in a browser, only pages from your own
   computer (or the web app's address, `SOLITON_CORS_ORIGINS`) can read the
   server, and the logger never sends its token through a redirect.
 - **Chart options**: log scale (loss, learning rate, gradient norm), and

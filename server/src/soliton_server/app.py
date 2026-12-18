@@ -44,6 +44,7 @@ from .schemas import (
     EventsIn,
     RunIn,
     RunNotesIn,
+    RotateTokenIn,
     SimilarIn,
     SuggestionIn,
     SuggestionUpdate,
@@ -98,9 +99,12 @@ AgentHeader = Annotated[Optional[str], Header(max_length=200)]
 
 _AUTH_TIMEOUT = 5  # Seconds a WebSocket client has to send its token.
 
-# Wrong tokens allowed from one address per window; past that, everything
-# from it gets 429 until the window has passed (even a right token, so a
-# guesser can't tell when it found one).
+# Wrong tokens allowed from one address per window; past that, wrong tokens
+# from it get 429 until the window has passed. A right token still gets in:
+# many clients can share one address (a cluster's NAT, a host's router), and
+# one job still holding a rotated-away token mustn't lock out all the rest.
+# Guessing stays hopeless: tokens the server makes have 256 bits, and one
+# set by hand needs at least 16 characters.
 AUTH_FAILURES_ALLOWED = 20
 AUTH_FAILURE_WINDOW = 60.0
 
@@ -197,6 +201,27 @@ class BodyLimit:
 
 class _TooLarge(Exception):
     pass
+
+
+def _job_reply(run: dict) -> dict:
+    """What the job token gets back for a run it wrote: not what's in it
+    (tags and notes written in the app, or carried over from a queued job
+    it took the place of). The logger reads nothing more."""
+    return {"id": run["id"], "status": run["status"]}
+
+
+def _queued_for_job(run: dict) -> dict:
+    """A queued run as the job token lists it (`soliton queue`)."""
+    system = run.get("system") or {}
+    return {
+        "id": run["id"],
+        "status": run["status"],
+        "name": run.get("name"),
+        "project": run.get("project"),
+        "host": run.get("host"),
+        "startedAt": run.get("startedAt"),
+        "system": {key: system[key] for key in ("slurm", "agent") if key in system},
+    }
 
 
 def _client_address(connection) -> str:
@@ -339,7 +364,6 @@ def create_app(
         say who it is in X-Soliton-Agent headers), the job token ("job") or
         an agent token ("read" or "agent"). 401 for any other."""
         address = _client_address(request)
-        throttle(address)
         token = bearer(authorization)
         if token_ok(token):
             headers = request.headers
@@ -354,6 +378,7 @@ def create_app(
         agent = agents.agent_for(token) if token else None
         if agent is not None:
             return agent
+        throttle(address)
         raise refuse(address, token)
 
     def require_token(request: Request,
@@ -533,9 +558,19 @@ def create_app(
         return {"suggestion": suggestion, "card": card}
 
     @app.post("/api/token/rotate", dependencies=auth)
-    def rotate_token():
+    def rotate_token(body: Optional[RotateTokenIn] = None):
         """A new main token, shown this once; the current one stops working,
-        and live connections made with it are closed."""
+        and live connections made with it are closed. With revokeOthers,
+        every agent token and the job token stop working too: whoever had
+        the old main token could have made their own."""
+        revoked = {"agentTokens": 0, "jobToken": False}
+        if body is not None and body.revokeOthers:
+            revoked["agentTokens"] = agents.delete_all_tokens()
+            revoked["jobToken"] = job_token["hash"] is not None
+            store.set_setting(JOB_TOKEN_KEY, None)
+            job_token["hash"] = None
+            if revoked["agentTokens"]:
+                agents_changed("tokens")
         token = secrets.token_urlsafe(32)
         retired.add(main_token["hash"])
         store.set_setting(RETIRED_TOKENS_KEY, json.dumps(sorted(retired)))
@@ -545,7 +580,7 @@ def create_app(
         if settings.token_file is not None and settings.token_file.exists():
             replace_private(settings.token_file, token + "\n")
         broadcaster.publish({"type": "ping"})  # Wakes live connections, to close old ones.
-        return {"token": token}
+        return {"token": token, "revoked": revoked}
 
     @app.post("/api/job-token", dependencies=auth)
     def create_job_token():
@@ -573,7 +608,12 @@ def create_app(
         who = identify(request, authorization)
         if who.access == "job" and status != "queued":
             raise HTTPException(status_code=403, detail=JOB_TOKEN_REFUSED)
-        return store.list_runs(status)
+        runs = store.list_runs(status)
+        if who.access == "job":
+            # Only what `soliton queue` needs: which Slurm job each is.
+            # Notes, tags, settings and the rest stay unread.
+            return [_queued_for_job(run) for run in runs]
+        return runs
 
     @app.get("/api/runs/{run_id}", dependencies=readers)
     def get_run(run_id: RunId):
@@ -585,6 +625,7 @@ def create_app(
         """With the job token, an existing run only with its key (X-Run-Key)."""
         run, changes = store.put_run(run_id, body, role, x_run_key)
         publish(changes)
+        reply = run if role != "job" else _job_reply(run)
         if changes and changes[0].event == "created" and not body.queued:
             agents.run_started(run)
             if (run.get("system") or {}).get("agent"):
@@ -593,7 +634,7 @@ def create_app(
             # The run took the place of its queued job, whose board links
             # now point at it: have the app reload the board.
             broadcaster.publish({"type": "board", "event": "updated"})
-        return run
+        return reply
 
     @app.patch("/api/runs/{run_id}", dependencies=auth)
     def update_run_notes(run_id: RunId, body: RunNotesIn):
@@ -773,11 +814,12 @@ def create_app(
     def get_dataset(dataset_id: RunId):
         return store.get_dataset(dataset_id)
 
-    @app.put("/api/datasets/{dataset_id}", dependencies=writers)
-    def put_dataset(dataset_id: RunId, body: DatasetIn):
+    @app.put("/api/datasets/{dataset_id}")
+    def put_dataset(dataset_id: RunId, body: DatasetIn, role: str = Depends(require_writer)):
         dataset = store.put_dataset(dataset_id, body)
         dataset_changed(dataset_id, "updated")
-        return dataset
+        # The job token can't read data: not which runs use it, either.
+        return dataset if role != "job" else {"id": dataset["id"]}
 
     @app.delete("/api/datasets/{dataset_id}", dependencies=auth)
     def delete_dataset(dataset_id: RunId):
@@ -850,9 +892,6 @@ def create_app(
         URL would end up in logs.
         """
         address = _client_address(websocket)
-        if failures.blocked(address):
-            await websocket.close(code=4429)
-            return
         await websocket.accept()
         try:
             hello = await asyncio.wait_for(websocket.receive_json(), timeout=_AUTH_TIMEOUT)
@@ -860,6 +899,10 @@ def create_app(
             await websocket.close(code=4401)
             return
         if not (isinstance(hello, dict) and hello.get("type") == "auth" and token_ok(hello.get("token"))):
+            # As for requests: only wrong tokens are throttled.
+            if failures.blocked(address):
+                await websocket.close(code=4429)
+                return
             failures.record(address)
             await websocket.send_json({"type": "error", "message": "Missing or wrong token"})
             await websocket.close(code=4401)
