@@ -112,8 +112,8 @@ Where the server is depends on the user's setup:
 
 `SOLITON_TOKEN` may be the server's main token or, if the user turned on
 **Advanced security** in the app, the **job token**: it can create and update
-runs, send their events, describe datasets and list queued jobs, and the
-server answers 403 to everything else (listing or reading runs, deleting,
+runs, send their events, describe datasets and list queued jobs (only which
+Slurm job each is; what it writes, it can't read back), and the server answers 403 to everything else (listing or reading runs, deleting,
 editing tags). That is by design: don't ask the user for the main token to
 work around it; check uploads as in "Checking that it works" below. With the
 job token, a run that exists changes only with its **run key**, which the
