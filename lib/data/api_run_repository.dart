@@ -19,6 +19,9 @@ class ApiRunRepository implements RunRepository {
   /// Points per metric the server sends; enough for any screen width.
   static const maxPoints = 1000;
 
+  /// What one chart draws (LineChartCard): enough where nothing zooms in.
+  static const chartPoints = 300;
+
   @override
   Future<List<Run>> fetchRuns() async => [
     for (final json in await _list('/runs')) Run.fromJson(json),
@@ -39,7 +42,7 @@ class ApiRunRepository implements RunRepository {
 
   @override
   Future<List<LayerStats>> fetchLayerStats(String runId) async {
-    final list = await _object(runId, '${_runPath(runId)}/layers');
+    final list = await _object(runId, '${_runPath(runId)}/layers', {'maxPoints': '$chartPoints'});
     return [
       for (final json in (list as List).cast<Map<String, Object?>>()) LayerStats.fromJson(json),
     ];

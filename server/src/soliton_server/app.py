@@ -14,8 +14,8 @@ import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, Optional
 
@@ -24,6 +24,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from sqlalchemy.exc import DataError
+from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketDisconnect
 
 from . import __version__
@@ -55,6 +57,7 @@ from .store import (
     DatasetNotFound,
     FieldNotFound,
     ImageNotFound,
+    NumberTooLarge,
     RUN_KEY_REFUSED,
     RunKeyRefused,
     RunNotFound,
@@ -76,6 +79,7 @@ THIN_CHECK = timedelta(hours=1)  # How often automatic thinning looks for old ru
 PageSize = Annotated[int, Query(ge=1, le=50_000)]
 # The key a logger made for its run (see Store._check_writer).
 RunKey = Annotated[Optional[str], Header(alias="X-Run-Key", max_length=200)]
+Authorization = Annotated[Optional[str], Header()]
 
 JOB_TOKEN_KEY = "jobTokenHash"
 MAIN_TOKEN_KEY = "mainTokenHash"
@@ -143,6 +147,27 @@ class AuthFailures:
             times.append(now)
 
 
+class Absence:
+    """Whether the server itself was away (just started, or its computer was
+    asleep) a moment ago: then no run was heard from, and their loggers get
+    LOGGERS_RETURN to come back before any is marked as lost."""
+
+    def __init__(self, now: datetime, between_checks: timedelta) -> None:
+        self._gap = 3 * between_checks + timedelta(minutes=1)
+        self._last, self._back = now, now
+
+    def over(self, now: datetime) -> bool:
+        """Ask at every check."""
+        if now - self._last > self._gap:
+            self._back = now
+        self._last = now
+        return now - self._back >= LOGGERS_RETURN
+
+
+# A logger that can't reach the server tries again at least once a minute.
+LOGGERS_RETURN = timedelta(minutes=3)
+
+
 class Compress(GZipMiddleware):
     """Gzip for answers the client accepts compressed, except backup
     downloads: a database file streams as it is, with its length."""
@@ -154,21 +179,41 @@ class Compress(GZipMiddleware):
             await super().__call__(scope, receive, send)
 
 
+STRANGER_BYTES = 64 * 1024  # The largest body read before its token is checked.
+
+
 class BodyLimit:
     """Refuses request bodies over [max_bytes] with 413: at once when the
-    client gives their size (Content-Length), else as soon as more arrives."""
+    client gives their size (Content-Length), else as soon as more arrives.
 
-    def __init__(self, app, max_bytes: int) -> None:
-        self.app, self.max_bytes = app, max_bytes
+    A body is read, and parsed, before an endpoint looks at the token. So one
+    over STRANGER_BYTES is refused first if [stranger] (the client's address
+    and its Authorization header) says so: strangers can't fill the memory."""
+
+    def __init__(self, app, max_bytes: int,
+                 stranger: Callable[[str, str], Optional[HTTPException]]) -> None:
+        self.app, self.max_bytes, self.stranger = app, max_bytes, stranger
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])
         length = headers.get(b"content-length")
-        if length is not None and (not length.isdigit() or int(length) > self.max_bytes):
-            return await JSONResponse(status_code=413, content={"detail": "Request too large"})(
-                scope, receive, send)
+        limit, refusal = self.max_bytes, HTTPException(413, "Request too large")
+        if length is None:
+            large = b"transfer-encoding" in headers  # It may be.
+        else:
+            large = not length.isdigit() or int(length) > STRANGER_BYTES
+        if large:
+            stranger = await run_in_threadpool(
+                self.stranger, _client_address(HTTPConnection(scope)),
+                headers.get(b"authorization", b"").decode("latin-1"))
+            if stranger is not None:
+                limit, refusal = min(limit, STRANGER_BYTES), stranger
+        refused = JSONResponse(status_code=refusal.status_code,
+                               content={"detail": refusal.detail}, headers=refusal.headers)
+        if length is not None and (not length.isdigit() or int(length) > limit):
+            return await refused(scope, receive, send)
         received = 0
         exceeded = started = False
 
@@ -177,7 +222,7 @@ class BodyLimit:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > limit:
                     exceeded = True
                     raise _TooLarge()
             return message
@@ -195,12 +240,18 @@ class BodyLimit:
         except _TooLarge:
             pass
         if exceeded and not started:
-            await JSONResponse(status_code=413, content={"detail": "Request too large"})(
-                scope, receive, send)
+            await refused(scope, receive, send)
 
 
 class _TooLarge(Exception):
     pass
+
+
+def _plain(content: object) -> JSONResponse:
+    """[content] as JSON, for the answers that can be large. The Store's are
+    dicts, lists, strings and numbers already; FastAPI would walk through all
+    of them first to convert anything else, which takes longer than the rest."""
+    return JSONResponse(content)
 
 
 def _job_reply(run: dict) -> dict:
@@ -260,10 +311,12 @@ def create_app(
     next_thin = [clock()]  # Automatic thinning (SOLITON_THIN_AFTER_DAYS), hourly.
 
     async def check_stale_runs() -> None:
+        absence = Absence(clock(), timedelta(seconds=stale_check_seconds))
         while True:
             await asyncio.sleep(stale_check_seconds)
             try:
-                publish(await run_in_threadpool(store.mark_stale, settings.stale_after))
+                if absence.over(clock()):
+                    publish(await run_in_threadpool(store.mark_stale, settings.stale_after))
                 publish(await run_in_threadpool(store.warn_time_limits))
                 if settings.thin_after is not None and clock() >= next_thin[0]:
                     next_thin[0] = clock() + THIN_CHECK
@@ -298,7 +351,8 @@ def create_app(
         allow_headers=["*"],
     )
 
-    app.add_middleware(BodyLimit, max_bytes=settings.max_body_bytes)
+    app.add_middleware(BodyLimit, max_bytes=settings.max_body_bytes,
+                       stranger=lambda *who: stranger(*who))
     # Compressed answers for clients that accept them (the app, browsers):
     # the runs list is several MB of JSON, a tenth of that compressed.
     app.add_middleware(Compress, minimum_size=1024, compresslevel=6)
@@ -326,6 +380,19 @@ def create_app(
             _token_hash(candidate), main_token["hash"]
         )
 
+    # Held while tokens are made or revoked: one made with the old main token
+    # as it is rotated away would outlive it.
+    token_lock = threading.Lock()
+
+    @contextmanager
+    def changing_tokens(authorization: Optional[str]) -> Iterator[None]:
+        """Checks again, now that no rotation is under way, that the request
+        has the current main token."""
+        with token_lock:
+            if not token_ok(bearer(authorization)):
+                raise unauthorized()
+            yield
+
     # The optional job token (the app's Settings → Advanced security): for
     # jobs on clusters, it can do what a logger does (create and update
     # runs, send their events, describe datasets) and list queued jobs
@@ -349,15 +416,25 @@ def create_app(
         return HTTPException(status_code=401, detail="Missing or wrong token",
                              headers={"WWW-Authenticate": "Bearer"})
 
-    def throttle(address: str) -> None:
-        if failures.blocked(address):
-            raise HTTPException(status_code=429, detail="Too many wrong tokens; try again in a minute",
-                                headers={"Retry-After": str(int(AUTH_FAILURE_WINDOW))})
+    def throttled(address: str) -> Optional[HTTPException]:
+        if not failures.blocked(address):
+            return None
+        return HTTPException(status_code=429, detail="Too many wrong tokens; try again in a minute",
+                             headers={"Retry-After": str(int(AUTH_FAILURE_WINDOW))})
 
     def refuse(address: str, token: str) -> HTTPException:
         if token:  # No token at all isn't a guess (e.g. a first visit).
             failures.record(address)
         return unauthorized()
+
+    def stranger(address: str, authorization: str) -> Optional[HTTPException]:
+        """What to answer an Authorization header without any token the
+        server takes; None if it has one. Counts wrong ones as [identify]."""
+        token = bearer(authorization)
+        if token and (token_ok(token) or is_job_token(token)
+                      or agents.agent_for(token) is not None):
+            return None
+        return throttled(address) or refuse(address, token)
 
     def identify(request: Request, authorization: Optional[str]) -> Agent:
         """Who the token is: the main token ("main"; an agent using it may
@@ -378,8 +455,7 @@ def create_app(
         agent = agents.agent_for(token) if token else None
         if agent is not None:
             return agent
-        throttle(address)
-        raise refuse(address, token)
+        raise throttled(address) or refuse(address, token)
 
     def require_token(request: Request,
                       authorization: Annotated[Optional[str], Header()] = None) -> Agent:
@@ -429,6 +505,18 @@ def create_app(
     async def run_key_refused(_, error: RunKeyRefused):
         return JSONResponse(status_code=403, content={"detail": RUN_KEY_REFUSED})
 
+    @app.exception_handler(NumberTooLarge)
+    async def number_too_large(_, error: NumberTooLarge):
+        return JSONResponse(status_code=422, content={"detail": str(error)})
+
+    @app.exception_handler(DataError)
+    @app.exception_handler(OverflowError)
+    async def not_storable(_, error: Exception):
+        # Refused for good (422): on a 500, a logger sends it again for ever.
+        log.warning("The database refused a value: %s", error)
+        return JSONResponse(status_code=422,
+                            content={"detail": "The database can't store one of the values"})
+
     @app.exception_handler(DatasetNotFound)
     async def dataset_not_found(_, error: DatasetNotFound):
         return JSONResponse(status_code=404,
@@ -473,9 +561,10 @@ def create_app(
         return agents.list_tokens()
 
     @app.post("/api/agent-tokens", dependencies=auth)
-    def create_agent_token(body: AgentTokenIn):
+    def create_agent_token(body: AgentTokenIn, authorization: Authorization = None):
         """A new agent token, shown this once."""
-        token = agents.create_token(body)
+        with changing_tokens(authorization):
+            token = agents.create_token(body)
         agents_changed("tokens")
         return token
 
@@ -558,43 +647,46 @@ def create_app(
         return {"suggestion": suggestion, "card": card}
 
     @app.post("/api/token/rotate", dependencies=auth)
-    def rotate_token(body: Optional[RotateTokenIn] = None):
+    def rotate_token(body: Optional[RotateTokenIn] = None, authorization: Authorization = None):
         """A new main token, shown this once; the current one stops working,
         and live connections made with it are closed. With revokeOthers,
         every agent token and the job token stop working too: whoever had
         the old main token could have made their own."""
         revoked = {"agentTokens": 0, "jobToken": False}
-        if body is not None and body.revokeOthers:
-            revoked["agentTokens"] = agents.delete_all_tokens()
-            revoked["jobToken"] = job_token["hash"] is not None
-            store.set_setting(JOB_TOKEN_KEY, None)
-            job_token["hash"] = None
-            if revoked["agentTokens"]:
-                agents_changed("tokens")
         token = secrets.token_urlsafe(32)
-        retired.add(main_token["hash"])
-        store.set_setting(RETIRED_TOKENS_KEY, json.dumps(sorted(retired)))
-        store.set_setting(MAIN_TOKEN_KEY, _token_hash(token))
-        main_token["hash"] = _token_hash(token)
-        main_token["generation"] += 1
-        if settings.token_file is not None and settings.token_file.exists():
-            replace_private(settings.token_file, token + "\n")
+        with changing_tokens(authorization):
+            retired.add(main_token["hash"])
+            store.set_setting(RETIRED_TOKENS_KEY, json.dumps(sorted(retired)))
+            store.set_setting(MAIN_TOKEN_KEY, _token_hash(token))
+            main_token["hash"] = _token_hash(token)
+            main_token["generation"] += 1
+            if body is not None and body.revokeOthers:
+                revoked["agentTokens"] = agents.delete_all_tokens()
+                revoked["jobToken"] = job_token["hash"] is not None
+                store.set_setting(JOB_TOKEN_KEY, None)
+                job_token["hash"] = None
+            if settings.token_file is not None and settings.token_file.exists():
+                replace_private(settings.token_file, token + "\n")
+        if revoked["agentTokens"]:
+            agents_changed("tokens")
         broadcaster.publish({"type": "ping"})  # Wakes live connections, to close old ones.
         return {"token": token, "revoked": revoked}
 
     @app.post("/api/job-token", dependencies=auth)
-    def create_job_token():
+    def create_job_token(authorization: Authorization = None):
         """A new job token, replacing any earlier one: shown this once."""
         token = secrets.token_urlsafe(32)
-        store.set_setting(JOB_TOKEN_KEY, _token_hash(token))
-        job_token["hash"] = _token_hash(token)
+        with changing_tokens(authorization):
+            store.set_setting(JOB_TOKEN_KEY, _token_hash(token))
+            job_token["hash"] = _token_hash(token)
         return {"token": token}
 
     @app.delete("/api/job-token", dependencies=auth)
-    def delete_job_token():
+    def delete_job_token(authorization: Authorization = None):
         """Jobs need the main token again."""
-        store.set_setting(JOB_TOKEN_KEY, None)
-        job_token["hash"] = None
+        with changing_tokens(authorization):
+            store.set_setting(JOB_TOKEN_KEY, None)
+            job_token["hash"] = None
         return Response(status_code=204)
 
     @app.get("/api/runs")
@@ -613,11 +705,11 @@ def create_app(
             # Only what `soliton queue` needs: which Slurm job each is.
             # Notes, tags, settings and the rest stay unread.
             return [_queued_for_job(run) for run in runs]
-        return runs
+        return _plain(runs)
 
     @app.get("/api/runs/{run_id}", dependencies=readers)
     def get_run(run_id: RunId):
-        return store.get_run(run_id)
+        return _plain(store.get_run(run_id))
 
     @app.put("/api/runs/{run_id}")
     def put_run(run_id: RunId, body: RunIn, role: str = Depends(require_writer),
@@ -745,12 +837,12 @@ def create_app(
 
     @app.get("/api/runs/{run_id}/metrics", dependencies=readers)
     def metrics(run_id: RunId, maxPoints: MaxPoints = 1000):
-        return store.metrics(run_id, maxPoints)
+        return _plain(store.metrics(run_id, maxPoints))
 
     @app.get("/api/runs/{run_id}/metrics/points", dependencies=readers)
     def metric_points(run_id: RunId, name: Annotated[str, Query(min_length=1, max_length=200)],
                       after: Annotated[int, Query(ge=-1)] = -1, limit: PageSize = 10_000):
-        return store.metric_points(run_id, name, after, limit)
+        return _plain(store.metric_points(run_id, name, after, limit))
 
     @app.get("/api/runs/{run_id}/metrics/summary", dependencies=readers)
     def metric_summary(run_id: RunId):
@@ -758,7 +850,7 @@ def create_app(
 
     @app.get("/api/runs/{run_id}/layers", dependencies=readers)
     def layers(run_id: RunId, maxPoints: MaxPoints = 500):
-        return store.layers(run_id, maxPoints)
+        return _plain(store.layers(run_id, maxPoints))
 
     @app.get("/api/runs/{run_id}/grad-norms", dependencies=readers)
     def grad_norms(run_id: RunId):
@@ -771,12 +863,12 @@ def create_app(
     @app.get("/api/runs/{run_id}/images/snapshot", dependencies=readers)
     def image(run_id: RunId, name: Annotated[str, Query(min_length=1, max_length=200)],
               step: Annotated[Optional[int], Query(ge=0)] = None):
-        return store.image(run_id, name, step)
+        return _plain(store.image(run_id, name, step))
 
     @app.get("/api/runs/{run_id}/fields", dependencies=readers)
     def fields(run_id: RunId):
         """The logged fields and their steps (no data)."""
-        return store.fields(run_id)
+        return _plain(store.fields(run_id))
 
     @app.get("/api/runs/{run_id}/fields/snapshot", dependencies=readers)
     def field_snapshot(
@@ -785,22 +877,22 @@ def create_app(
         step: Annotated[Optional[int], Query(ge=0)] = None,
     ):
         """One snapshot of a field (the latest without [step])."""
-        return store.field_snapshot(run_id, name, step)
+        return _plain(store.field_snapshot(run_id, name, step))
 
     @app.get("/api/runs/{run_id}/evals", dependencies=readers)
     def evals(run_id: RunId):
         """Validation-set summaries (run.log_eval), per name and step."""
-        return store.items(run_id, "eval")
+        return _plain(store.items(run_id, "eval"))
 
     @app.get("/api/runs/{run_id}/output", dependencies=readers)
     def output(run_id: RunId):
         """The latest lines the run's script printed (its output and errors)."""
-        return store.output(run_id)
+        return _plain(store.output(run_id))
 
     @app.get("/api/runs/{run_id}/curves", dependencies=readers)
     def curves(run_id: RunId):
         """Curves (run.log_curve), per name and step."""
-        return store.items(run_id, "curve")
+        return _plain(store.items(run_id, "curve"))
 
     def dataset_changed(dataset_id: str, event: str) -> None:
         broadcaster.publish({"type": "dataset", "event": event, "datasetId": dataset_id})
@@ -881,7 +973,7 @@ def create_app(
         """For sweeps: {run id: {metric: {latest, min}}} for the
         comma-separated metric [names] (at most 20)."""
         wanted = [n.strip() for n in names.split(",") if n.strip()][:20]
-        return store.latest_metrics(wanted)
+        return _plain(store.latest_metrics(wanted))
 
     @app.websocket("/api/live")
     async def live(websocket: WebSocket):

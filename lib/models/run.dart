@@ -257,15 +257,22 @@ class Run {
       final done = time - (simulation!.resumedAtTime ?? 0);
       if (!time.isFinite || done <= 0) return null;
       if (time >= tEnd) return Duration.zero;
-      return Duration(milliseconds: (elapsed * (tEnd - time) / done).round());
+      return _foreseeable(elapsed * (tEnd - time) / done);
     }
     // No total steps (training without total_steps, a steady solve without
     // a maximum number of iterations): unknown.
     final done = currentStep - resumedAtStep;
     if (done <= 0 || totalSteps == 0) return null;
     if (currentStep >= totalSteps) return Duration.zero;
-    return Duration(milliseconds: (elapsed / done * (totalSteps - currentStep)).round());
+    return _foreseeable(elapsed / done * (totalSteps - currentStep));
   }
+
+  /// Null for more than a century (a pace so slow that it says nothing, a
+  /// made-up number of steps), which no date could hold either.
+  static Duration? _foreseeable(double milliseconds) =>
+      milliseconds < 100 * 365.25 * Duration.millisecondsPerDay
+      ? Duration(milliseconds: milliseconds.round())
+      : null;
 
   /// When it should finish, from [estimatedRemainingAt]. Null if not live.
   DateTime? estimatedEndAt(DateTime now) => switch (estimatedRemainingAt(now)) {

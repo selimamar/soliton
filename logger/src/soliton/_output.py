@@ -32,16 +32,19 @@ def _clean(line: str) -> str:
 
 
 class OutputCapture:
-    """Collects what is printed; [on_lines] gets them, numbered from 0,
-    every [interval] seconds (and on `flush`)."""
+    """Collects what is printed; [on_lines] gets them, numbered from [first]
+    (a run continued by another job: after that one's), every [interval]
+    seconds (and on `flush`)."""
 
-    def __init__(self, on_lines: Callable[[int, List[str]], None], interval: float = 30) -> None:
+    def __init__(self, on_lines: Callable[[int, List[str]], None], interval: float = 30,
+                 first: int = 0) -> None:
         self._on_lines = on_lines
         self._interval = interval
-        self._lock = threading.Lock()
+        # Reentrant: a signal's handler may print while its thread is in here.
+        self._lock = threading.RLock()
         self._pending: List[str] = []
         self._dropped = 0
-        self._next = 0  # Number of the next line sent.
+        self._next = first  # Number of the next line sent.
         self._partial = {"stdout": "", "stderr": ""}
         self._tees: List[_Tee] = []
         self._stop = threading.Event()
@@ -65,7 +68,13 @@ class OutputCapture:
         self._stop.set()
         if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=5)  # Its batch goes first: lines stay in order.
-        self.flush(partial=True)
+        try:
+            self.flush(partial=True)
+        finally:
+            self.detach()
+
+    def detach(self) -> None:
+        """Lets the streams be: what is printed from now on isn't kept."""
         for tee in self._tees:
             tee.capture = None
             # Put the stream back, unless something wrapped it since.

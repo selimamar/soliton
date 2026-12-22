@@ -63,40 +63,43 @@ T = TypeVar("T")
 
 
 def downsample(points: Sequence[T], max_points: int, value_of) -> list[T]:
-    """At most [max_points] points that keep the shape of a curve.
+    """At most [max_points] of [points], chosen by [sample_indices]."""
+    if len(points) <= max_points:
+        return list(points)
+    return [points[i] for i in sample_indices([value_of(p) for p in points], max_points)]
+
+
+def sample_indices(values: Sequence[float], max_points: int) -> list[int]:
+    """Where to find at most [max_points] values that keep a curve's shape.
 
     Same method as the app's `MetricSeries.downsampled`: the points between
     the first and the last are split into buckets, and each bucket keeps its
     lowest and highest value, so spikes survive. NaN counts as the highest
     value, so the step where a run blew up survives too.
     """
-    if len(points) <= max_points:
-        return list(points)
+    count = len(values)
+    if count <= max_points:
+        return list(range(count))
     if max_points < 4:
-        return ([points[0]] if max_points >= 2 else []) + [points[-1]]
+        return ([0] if max_points >= 2 else []) + [count - 1]
 
-    def rank(i: int) -> float:
-        v = value_of(points[i])
-        return math.inf if math.isnan(v) else v
-
-    inner = len(points) - 2
+    # The built-in min, max and index are many times faster than a loop, but
+    # need values that compare: a sum is NaN if any value is.
+    if math.isnan(sum(values)):
+        values = [math.inf if math.isnan(v) else v for v in values]
+    inner = count - 2
     buckets = (max_points - 2) // 2
-    sampled = [points[0]]
+    sampled = [0]
     for b in range(buckets):
         start = 1 + b * inner // buckets
         end = 1 + (b + 1) * inner // buckets
         if start >= end:
             continue
-        low = high = start
-        for i in range(start + 1, end):
-            r = rank(i)
-            if r < rank(low):
-                low = i
-            if r > rank(high):
-                high = i
-        first, second = sorted((low, high))
-        if first != second:
-            sampled.append(points[first])
-        sampled.append(points[second])
-    sampled.append(points[-1])
+        bucket = values[start:end]
+        low = start + bucket.index(min(bucket))
+        high = start + bucket.index(max(bucket))
+        if low != high:
+            sampled.append(min(low, high))
+        sampled.append(max(low, high))
+    sampled.append(count - 1)
     return sampled

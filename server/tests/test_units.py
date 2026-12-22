@@ -264,3 +264,25 @@ def test_the_server_runs_one_process_whatever_web_concurrency_says(tmp_path, mon
     monkeypatch.delenv("SOLITON_DATABASE_URL", raising=False)
     cli.main(["--port", "8123"])
     assert started["workers"] == 1 and started["port"] == 8123
+
+
+def test_after_the_server_was_away_runs_get_time_to_come_back():
+    """Not every run was lost because the server's computer slept."""
+    from datetime import datetime, timedelta, timezone
+
+    from soliton_server.app import LOGGERS_RETURN, Absence
+
+    now = datetime(2026, 11, 12, 9, 0, tzinfo=timezone.utc)
+    absence = Absence(now, timedelta(seconds=30))
+
+    def check(after: timedelta) -> bool:
+        nonlocal now
+        now += after
+        return absence.over(now)
+
+    half = timedelta(seconds=30)
+    checks = [check(half) for _ in range(8)]
+    assert checks == [False] * 5 + [True] * 3, "just started"
+    assert check(timedelta(hours=8)) is False, "asleep overnight"
+    assert [check(half) for _ in range(7)] == [False] * 5 + [True] * 2
+    assert LOGGERS_RETURN == timedelta(minutes=3)

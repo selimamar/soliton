@@ -618,15 +618,20 @@ abstract final class _Shapes {
 class FarmTextCache {
   final _painters = <(String, TextStyle, Color?), TextPainter>{};
 
-  /// More than any farm shows at once; past it, the cache starts afresh
+  /// More than most farms show at once; past it, the cache starts afresh
   /// rather than grow without end (e.g. many percentages over a long day).
   static const _limit = 600;
+
+  /// Call before a frame's first label. Never within a frame, which may
+  /// still paint what it has got.
+  void startFrame() {
+    if (_painters.length >= _limit) clear();
+  }
 
   TextPainter get(String text, TextStyle style, {Color? halo}) {
     final key = (text, style, halo);
     final cached = _painters[key];
     if (cached != null) return cached;
-    if (_painters.length >= _limit) clear();
     return _painters[key] = TextPainter(
       text: TextSpan(
         text: text,
@@ -701,6 +706,7 @@ class FarmCreaturesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    text.startFrame();
     final p = palette;
     final open = world.openGroup != null;
     if (open) {

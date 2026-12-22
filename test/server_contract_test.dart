@@ -6,7 +6,7 @@
 //
 // The server needs at least one run (e.g. from `soliton demo`).
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show HttpOverrides, Platform;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -80,6 +80,10 @@ void main() {
   }, skip: skip);
 
   test('live updates connect with the token', () async {
+    // They listen for the app coming back on screen, which takes a binding;
+    // a test binding also fakes every request, so that is undone.
+    TestWidgetsFlutterBinding.ensureInitialized();
+    HttpOverrides.global = null;
     final c = connection();
     final container = ProviderContainer(
       overrides: [

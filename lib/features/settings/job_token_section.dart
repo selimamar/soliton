@@ -91,10 +91,14 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
       context: context,
       builder: (_) => const _RotateDialog(),
     );
-    if (revokeOthers == null) return;
+    if (revokeOthers == null || !mounted) return;
     final connection = ref.read(connectionProvider);
+    // Taken now: once the server has a new token, the app needs it, even if
+    // Settings was left meanwhile.
+    final servers = ref.read(serversProvider.notifier);
+    final navigator = Navigator.of(context, rootNavigator: true);
     final result = await _call((client) => client.rotateToken(revokeOthers: revokeOthers));
-    if (result == null || connection == null || !mounted) return;
+    if (result == null || connection == null) return;
     final token = result.token;
     final others = switch ((revokeOthers, result.revoked)) {
       (true, true) =>
@@ -106,9 +110,10 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
       _ => '',
     };
     final rotated = ServerConnection.parse(connection.address, token);
-    if (rotated != null) ref.read(serversProvider.notifier).connect(rotated);
+    if (rotated != null) servers.changeToken(rotated);
+    if (!navigator.mounted) return;
     await showDialog<void>(
-      context: context,
+      context: navigator.context,
       builder: (_) => _TokenDialog(
         title: 'New main token',
         token: token,
@@ -129,10 +134,12 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
         )) {
       return;
     }
+    if (!mounted) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
     final token = await _call((client) => client.createJobToken());
-    if (token == null || !mounted) return;
+    if (token == null || !navigator.mounted) return;
     await showDialog<void>(
-      context: context,
+      context: navigator.context,
       builder: (_) => _TokenDialog(
         title: 'Job token',
         token: token,
@@ -159,9 +166,11 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
 
   /// Runs [request] against the server; null (after saying why) if it failed.
   Future<T?> _call<T>(Future<T> Function(ApiClient client) request) async {
+    if (!mounted) return null;
     final connection = ref.read(connectionProvider);
     if (connection == null) return null;
     setState(() => _busy = true);
+    final container = ProviderScope.containerOf(context, listen: false);
     final client = ref.read(apiClientFactoryProvider)(connection);
     try {
       return await request(client);
@@ -174,7 +183,7 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
       return null;
     } finally {
       client.close();
-      ref.invalidate(jobTokenProvider);
+      container.invalidate(jobTokenProvider);
       if (mounted) setState(() => _busy = false);
     }
   }

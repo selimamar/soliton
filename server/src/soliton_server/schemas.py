@@ -29,10 +29,24 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
     return value
 
 
+def _without_nul(value: object) -> object:
+    """[value] without NUL characters, however deep in dicts and lists:
+    PostgreSQL's text can't hold them."""
+    if isinstance(value, str):
+        return value.replace("\0", "") if "\0" in value else value
+    if isinstance(value, dict):
+        return {_without_nul(k): _without_nul(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_nul(v) for v in value]
+    return value
+
+
+NoNul = BeforeValidator(_without_nul)
+
 # A number that may also be "NaN", "Infinity" or "-Infinity".
 JsonFloat = Annotated[float, BeforeValidator(decode_float)]
 Time = Annotated[Optional[datetime], AfterValidator(_aware)]
-Name = Annotated[str, Field(min_length=1, max_length=200)]
+Name = Annotated[str, NoNul, Field(min_length=1, max_length=200)]
 
 RUN_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 
@@ -95,6 +109,17 @@ class _In(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
+class _Text(_In):
+    """A body that is mostly text (a run's description, a note, a card):
+    cleaned whole. Events, which come by the thousand, are cleaned where a
+    script's own text goes ([NoNul])."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clean(cls, data: object) -> object:
+        return _without_nul(data)
+
+
 class SimulationIn(_In):
     """What makes a run a simulation (see the logger's _simulation.py)."""
 
@@ -109,7 +134,7 @@ class SimulationIn(_In):
 DatasetId = Annotated[str, StringConstraints(pattern=RUN_ID_PATTERN)]
 
 
-class RunIn(_In):
+class RunIn(_Text):
     """A run's description, sent by the logger when the run starts."""
 
     name: Name
@@ -138,7 +163,7 @@ class RunIn(_In):
     updateOnly: bool = False
 
 
-class RunNotesIn(_In):
+class RunNotesIn(_Text):
     """An edit from the app: what is left out stays as it is."""
 
     tags: Optional[Tags] = None
@@ -360,7 +385,7 @@ class DatasetPreviewIn(_In):
         return self
 
 
-class DatasetIn(_In):
+class DatasetIn(_Text):
     """What a dataset is and where it lives (the data itself stays where
     it is): sent by the logger's register_dataset or `soliton data`."""
 
@@ -393,7 +418,7 @@ class DatasetIn(_In):
 class StatusEvent(_In):
     type: Literal["status"]
     status: Literal["finished", "crashed"]
-    message: Optional[str] = Field(default=None, max_length=2000)
+    message: Annotated[Optional[str], NoNul] = Field(default=None, max_length=2000)
     time: Time = None
     # A simulation that crashed because a value turned NaN or infinite.
     diverged: bool = False
@@ -418,7 +443,7 @@ class ImageEvent(_In):
     format: Literal["png", "jpeg"]
     width: int = Field(ge=0, le=IMAGE_MAX_SIDE)
     height: int = Field(ge=0, le=IMAGE_MAX_SIDE)
-    caption: Optional[str] = Field(default=None, max_length=500)
+    caption: Annotated[Optional[str], NoNul] = Field(default=None, max_length=500)
     data: str = Field(min_length=4, max_length=IMAGE_MAX_BYTES * 4 // 3 + 4)
 
     @model_validator(mode="after")
@@ -481,12 +506,12 @@ class HealthEvent(_In):
     type: Literal["health"]
     kind: Literal["nan", "divergence", "gradient"]
     step: int = Field(ge=0)
-    message: str = Field(min_length=1, max_length=500)
+    message: Annotated[str, NoNul] = Field(min_length=1, max_length=500)
     time: Time = None
 
 
 OUTPUT_KEPT = 1000  # Lines of a run's output the server keeps (the latest).
-OutputLine = Annotated[str, StringConstraints(max_length=2000)]
+OutputLine = Annotated[str, NoNul, StringConstraints(max_length=2000)]
 
 
 class OutputEvent(_In):
@@ -530,7 +555,7 @@ class BoardLinkIn(_In):
     server: Annotated[str, StringConstraints(max_length=500)] = ""
 
 
-class BoardCardIn(_In):
+class BoardCardIn(_Text):
     """A card on the app's to-do board, as the app saves it (whole)."""
 
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -548,7 +573,7 @@ class BoardCardIn(_In):
     assignee: Optional[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$")]] = None
 
 
-class BoardCardPatch(_In):
+class BoardCardPatch(_Text):
     """An agent's change to a card: only what is given changes. [note] is
     added to the card's notes (with who wrote it), never replacing them;
     [check] ticks (or unticks) checklist items by their text; [addLinks]
@@ -581,7 +606,7 @@ class RotateTokenIn(_In):
     revokeOthers: bool = False
 
 
-class AgentTokenIn(_In):
+class AgentTokenIn(_Text):
     """A token for one agent (the app's Settings → Agents)."""
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -592,7 +617,7 @@ class AgentTokenIn(_In):
     access: Literal["read", "agent"] = "read"
 
 
-class AgentNoteIn(_In):
+class AgentNoteIn(_Text):
     """A note an agent writes on a run, e.g. what it found."""
 
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
@@ -602,7 +627,7 @@ SettingName = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 SettingValue = Annotated[str, StringConstraints(max_length=1000)]
 
 
-class SuggestionIn(_In):
+class SuggestionIn(_Text):
     """A run an agent suggests trying: [parent]'s settings with [changes]
     (setting → new value; "" removes it), and why."""
 

@@ -8,19 +8,21 @@ import '../models/run_insights.dart';
 import '../models/run_output.dart';
 import '../models/logged_image.dart';
 import 'run_repository.dart';
+import 'services/api_client.dart';
 import 'services/saved_servers.dart';
 
 /// Every saved server's runs together ("All servers"). A run's id in the
 /// app is its server's id, `~`, and its id on that server (run ids never
 /// contain `~`), so every request goes to the right server; its host shows
 /// the server's name first ("Lab · Sherlock"). Datasets likewise. A server
-/// that can't be reached is left out of the lists (see [onUnreachable]).
+/// that can't be reached is left out of the lists.
 class CombinedRunRepository implements RunRepository {
   CombinedRunRepository(this._sources, {this.onUnreachable});
 
   final List<(SavedServer, RunRepository)> _sources;
 
-  /// The names of the servers that couldn't be reached, after each list.
+  /// The names of the servers whose runs are missing, after each list of
+  /// runs.
   final void Function(List<String> names)? onUnreachable;
 
   static const separator = '~';
@@ -70,9 +72,12 @@ class CombinedRunRepository implements RunRepository {
     host: dataset.host.isEmpty ? server.name : '${server.name} · ${dataset.host}',
   );
 
-  /// Asks every server; leaves out (and reports) those that fail, unless
-  /// they all do.
-  Future<List<T>> _fromAll<T>(Future<List<T>> Function(SavedServer, RunRepository) request) async {
+  /// Asks every server; leaves out those that fail, unless they all do.
+  /// [onFailed] hears which, each with a word about why where it helps.
+  Future<List<T>> _fromAll<T>(
+    Future<List<T>> Function(SavedServer, RunRepository) request, {
+    void Function(List<String> names)? onFailed,
+  }) async {
     final results = await Future.wait([
       for (final (server, repository) in _sources)
         request(server, repository).then<(List<T>?, Object?)>(
@@ -80,12 +85,15 @@ class CombinedRunRepository implements RunRepository {
           onError: (Object error) => (null, error),
         ),
     ]);
-    final unreachable = [
+    final failed = [
       for (final (i, (_, error)) in results.indexed)
-        if (error != null) _sources[i].$1.name,
+        if (error != null)
+          error is UnauthorizedException
+              ? '${_sources[i].$1.name} (wrong token)'
+              : _sources[i].$1.name,
     ];
-    onUnreachable?.call(unreachable);
-    if (_sources.isNotEmpty && unreachable.length == _sources.length) throw results.first.$2!;
+    onFailed?.call(failed);
+    if (_sources.isNotEmpty && failed.length == _sources.length) throw results.first.$2!;
     return [for (final (value, _) in results) ...?value];
   }
 
@@ -95,6 +103,7 @@ class CombinedRunRepository implements RunRepository {
       (server, repository) async => [
         for (final run in await repository.fetchRuns()) tag(server, run),
       ],
+      onFailed: onUnreachable,
     );
     // Newest first, as each server sends them.
     return runs..sort((a, b) => b.startedAt.compareTo(a.startedAt));

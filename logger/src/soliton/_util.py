@@ -58,9 +58,12 @@ def to_float(value: Any) -> Optional[float]:
     return None
 
 
+_encoder = json.JSONEncoder(allow_nan=False, separators=(",", ":"), ensure_ascii=False)
+
+
 def dumps(record: Mapping[str, Any]) -> str:
     """One JSON line. Refuses bare NaN, which isn't valid JSON."""
-    return json.dumps(record, allow_nan=False, separators=(",", ":"), ensure_ascii=False)
+    return _encoder.encode(record)
 
 
 def utc_now_iso() -> str:
@@ -98,9 +101,14 @@ def private_dir(path: Path) -> None:
 
 
 def open_private(path: Path, mode: str = "a"):
-    """Opens [path] for writing ("a" or "w"), creating it readable by you only."""
-    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if mode == "a" else os.O_TRUNC)
-    return os.fdopen(os.open(path, flags, 0o600), mode, encoding="utf-8")
+    """Opens [path] for writing ("a" or "w"; "ab": bytes, unbuffered), creating
+    it readable by you only."""
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if mode[0] == "a" else os.O_TRUNC)
+    descriptor = os.open(path, flags, 0o600)
+    if "b" in mode:
+        return os.fdopen(descriptor, mode, buffering=0)
+    # Half a character (from a file name in another encoding) isn't UTF-8.
+    return os.fdopen(descriptor, mode, encoding="utf-8", errors="replace")
 
 
 def flatten_config(config: Optional[Mapping[str, Any]], prefix: str = "") -> Dict[str, str]:

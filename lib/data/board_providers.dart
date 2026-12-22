@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/agent.dart';
@@ -210,12 +212,24 @@ class Board extends AsyncNotifier<BoardState> {
     }
     // Nothing at all could be read: show the error instead of an empty board.
     if (firstError != null && unreachable.length == places.length) throw firstError;
-    return BoardState(
+    var board = BoardState(
       cards: cards,
       unreachable: List.unmodifiable(unreachable),
       outdated: List.unmodifiable(outdated),
     );
+    for (final card in _unsaved.values) {
+      if (places.any((p) => p.server?.id == card.server?.id)) board = board.replace(card);
+    }
+    return board;
   }
+
+  /// By card, its latest version here while the server doesn't have it yet:
+  /// a board (or an earlier save's answer) that arrives meanwhile is older.
+  final _unsaved = <String, PlacedCard>{};
+
+  /// By card, its last save under way. The next one waits for it: two at
+  /// once could reach the server in either order.
+  final _saving = <String, Future<void>>{};
 
   /// The servers a new card can be saved on (those that keep a board),
   /// the one the runs list shows first.
@@ -273,15 +287,31 @@ class Board extends AsyncNotifier<BoardState> {
   Future<PlacedCard> save(PlacedCard placed) async {
     final source = _sourceFor(placed.server);
     if (source == null) throw StateError('No server for this card');
-    final before = state.value ?? const BoardState();
-    state = AsyncData(before.replace(placed));
+    final key = placed.key;
+    state = AsyncData((state.value ?? const BoardState()).replace(placed));
+    _unsaved[key] = placed;
+    final earlier = _saving[key];
+    final done = Completer<void>();
+    _saving[key] = done.future;
+    // Edited (or deleted) again since: that is what shows, not this answer.
+    bool isLatest() => identical(_unsaved[key], placed);
     try {
+      if (earlier != null) await earlier;
       final saved = placed.withCard(await source.saveCard(placed.card));
-      if (state.value case final now?) state = AsyncData(now.replace(saved));
+      if (isLatest()) {
+        _unsaved.remove(key);
+        if (state.value case final now?) state = AsyncData(now.replace(saved));
+      }
       return saved;
     } catch (_) {
-      ref.invalidateSelf();
+      if (isLatest()) {
+        _unsaved.remove(key);
+        ref.invalidateSelf();
+      }
       rethrow;
+    } finally {
+      done.complete();
+      if (identical(_saving[key], done.future)) _saving.remove(key);
     }
   }
 
@@ -291,7 +321,9 @@ class Board extends AsyncNotifier<BoardState> {
     final source = _sourceFor(placed.server);
     if (source == null) return;
     state = AsyncData(state.value!.without(key));
+    _unsaved.remove(key);
     try {
+      await _saving[key]; // Saved after it, the card would be back.
       await source.deleteCard(placed.card.id);
     } catch (_) {
       ref.invalidateSelf();

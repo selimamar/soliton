@@ -88,7 +88,10 @@ class SectionsShell extends StatelessWidget {
                 ],
               ),
             ),
-            Expanded(child: child),
+            // The rail keeps clear of a notch on its side already.
+            Expanded(
+              child: MediaQuery.removePadding(context: context, removeLeft: true, child: child),
+            ),
           ],
         ),
       );

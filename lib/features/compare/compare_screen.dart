@@ -260,22 +260,22 @@ class _FieldsComparisonState extends ConsumerState<_FieldsComparison> {
     ];
     if (shared.isEmpty) return const SizedBox.shrink();
     final name = shared.contains(_name) ? _name! : shared.first;
-    final snapshots = [
-      for (final r in widget.runs)
-        if (perRun[r.run.id]![name] case final field?)
-          (
-            run: r,
-            snapshot: ref
-                .watch(
-                  fieldSnapshotProvider((runId: r.run.id, name: name, step: field.steps.last.step)),
-                )
-                .value,
-          ),
-    ];
-    final loaded = [
-      for (final s in snapshots)
-        if (s.snapshot != null) (run: s.run, snapshot: s.snapshot!),
-    ];
+    final loaded = <({_ComparedRun run, FieldSnapshot snapshot})>[];
+    final failed = <({_ComparedRun run, FieldSnapshotKey key})>[];
+    var loading = false;
+    for (final r in widget.runs) {
+      final field = perRun[r.run.id]![name];
+      if (field == null) continue;
+      final key = (runId: r.run.id, name: name, step: field.steps.last.step);
+      final snapshot = ref.watch(fieldSnapshotProvider(key));
+      if (snapshot.value case final value?) {
+        loaded.add((run: r, snapshot: value));
+      } else if (snapshot.hasError && !snapshot.isLoading) {
+        failed.add((run: r, key: key));
+      } else {
+        loading = true;
+      }
+    }
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
 
@@ -304,13 +304,33 @@ class _FieldsComparisonState extends ConsumerState<_FieldsComparison> {
             ],
             Text('Each run at its latest step, on shared colour scales.', style: muted),
             const SizedBox(height: 12),
-            if (loaded.length < snapshots.length)
+            if (loading)
               const Padding(
                 padding: EdgeInsets.all(24),
                 child: Center(child: CircularProgressIndicator()),
               )
-            else
-              _ComparedFields(entries: loaded),
+            else ...[
+              if (failed.isNotEmpty)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        "Couldn't load ${[for (final f in failed) f.run.label].join(', ')}.",
+                        style: muted?.copyWith(color: theme.colorScheme.error),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        for (final f in failed) {
+                          ref.invalidate(fieldSnapshotProvider(f.key));
+                        }
+                      },
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              if (loaded.isNotEmpty) _ComparedFields(entries: loaded),
+            ],
           ],
         ),
       ),

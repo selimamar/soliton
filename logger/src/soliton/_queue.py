@@ -35,6 +35,8 @@ SQUEUE_FIELDS = [
     ("%P", "partition"), ("%C", "cpus"), ("%m", "memory"), ("%b", "gres"),
 ]
 SQUEUE_FORMAT = "|".join(code for code, _ in SQUEUE_FIELDS)
+# The run shown for a job that isn't said to continue one: this and its id.
+PLACEHOLDER = "queued-"
 _UNKNOWN = {"", "N/A", "n/a", "(null)", "None", "Unknown"}
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -134,7 +136,7 @@ def queued_run(slurm: Dict[str, str], name: str, project: str = "",
 
 
 def run_id_for(job: str, given: Optional[str]) -> str:
-    run_id = given or f"queued-{job}"
+    run_id = given or f"{PLACEHOLDER}{job}"
     if not RUN_ID.match(run_id):
         raise ValueError(f"invalid run id {run_id!r}: letters, digits, '.', '_' and '-' only")
     return run_id
@@ -231,17 +233,21 @@ def refresh(client, run: Runner = subprocess.run, now: Optional[datetime] = None
 
 
 def _saved_key(run_id: str) -> Optional[str]:
-    """The key of run [run_id] if a job from this folder made one
-    (`soliton sbatch --id`), without making one."""
+    """The key of run [run_id] if a job from this folder made one, else
+    SOLITON_RUN_KEY (`soliton sbatch --id` sends either), without making
+    one. A placeholder has none: SOLITON_RUN_KEY is another run's."""
     from pathlib import Path
 
     from ._upload import KEY_FILE
 
     path = Path(os.environ.get("SOLITON_DIR") or "soliton-runs") / run_id / KEY_FILE
     try:
-        return path.read_text().strip() or None
+        saved = path.read_text().strip()
     except (OSError, ValueError):
-        return None
+        saved = ""
+    if not saved and not run_id.startswith(PLACEHOLDER):
+        saved = (os.environ.get("SOLITON_RUN_KEY") or "").strip()
+    return saved or None
 
 
 def _refresh_one(client, r: dict, jobs: Dict[str, Dict[str, str]], run: Runner,
@@ -339,7 +345,8 @@ def run_key_for(run_id: str) -> str:
 
     from ._upload import RunFiles
 
-    return RunFiles(Path(os.environ.get("SOLITON_DIR") or "soliton-runs") / run_id).run_key()
+    folder = Path(os.environ.get("SOLITON_DIR") or "soliton-runs") / run_id
+    return RunFiles(folder).run_key(must_save=True)
 
 
 def split_sbatch_args(argv: List[str]) -> Tuple[Dict[str, str], List[str]]:

@@ -9,15 +9,38 @@ import '../../../shared/widgets/section_card.dart';
 
 /// A run's tags (to group runs by) and its note, editable. Saved on the
 /// server, so every device sees them.
-class RunNotesCard extends ConsumerWidget {
+class RunNotesCard extends ConsumerStatefulWidget {
   const RunNotesCard({super.key, required this.run});
 
   final Run run;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<RunNotesCard> createState() => _RunNotesCardState();
+}
+
+class _RunNotesCardState extends ConsumerState<RunNotesCard> {
+  /// The tags as edited here, until the run has them: the next edit starts
+  /// from these, not from the run as last loaded.
+  List<String>? _edited;
+
+  /// Edits being saved, one after another.
+  var _pending = 0;
+  Future<void> _saved = Future.value();
+
+  Run get run => widget.run;
+  List<String> get _tags => _edited ?? run.tags;
+
+  @override
+  void didUpdateWidget(RunNotesCard old) {
+    super.didUpdateWidget(old);
+    if (old.run.id != run.id || (_pending == 0 && !identical(old.run, run))) _edited = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final notes = run.notes.trim();
+    final tags = _tags;
 
     return SectionCard(
       title: 'Tags and notes',
@@ -28,17 +51,17 @@ class RunNotesCard extends ConsumerWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final tag in run.tags)
+              for (final tag in tags)
                 InputChip(
                   label: Text(tag),
-                  onDeleted: () => _saveTags(context, ref, [...run.tags]..remove(tag)),
+                  onDeleted: () => _saveTags([..._tags]..remove(tag)),
                   deleteButtonTooltipMessage: 'Remove tag $tag',
                 ),
-              if (run.tags.length < maxTags)
+              if (tags.length < maxTags)
                 ActionChip(
                   avatar: const Icon(Icons.add, size: 18),
                   label: const Text('Add tag'),
-                  onPressed: () => _addTag(context, ref),
+                  onPressed: _addTag,
                 ),
             ],
           ),
@@ -69,20 +92,32 @@ class RunNotesCard extends ConsumerWidget {
     );
   }
 
-  Future<void> _addTag(BuildContext context, WidgetRef ref) async {
+  Future<void> _addTag() async {
     final tag = await showDialog<String>(
       context: context,
-      builder: (_) => _TagDialog(taken: {for (final tag in run.tags) tag.toLowerCase()}),
+      builder: (_) => _TagDialog(taken: {for (final tag in _tags) tag.toLowerCase()}),
     );
-    if (tag == null || !context.mounted) return;
-    await _saveTags(context, ref, [...run.tags, tag]);
+    if (tag == null || !mounted) return;
+    await _saveTags([..._tags, tag]);
   }
 
-  Future<void> _saveTags(BuildContext context, WidgetRef ref, List<String> tags) async {
+  Future<void> _saveTags(List<String> tags) async {
     final messenger = ScaffoldMessenger.of(context);
+    final editor = ref.read(runNotesEditorProvider);
+    final id = run.id;
+    final wanted = cleanTags(tags);
+    setState(() {
+      _edited = wanted;
+      _pending++;
+    });
+    final save = _saved.then((_) => editor.save(id, tags: wanted));
+    _saved = save.then((_) {}, onError: (_) {});
     try {
-      await ref.read(runNotesEditorProvider).save(run.id, tags: cleanTags(tags));
+      await save;
+      _pending--;
     } on Object catch (error) {
+      _pending--;
+      if (mounted && _pending == 0) setState(() => _edited = null);
       messenger.showSnackBar(
         SnackBar(content: Text("Couldn't save the tags. ${describeError(error).message}")),
       );
@@ -199,8 +234,9 @@ class _NoteDialogState extends State<_NoteDialog> {
       _error = null;
     });
     try {
+      final dialog = ModalRoute.of(context);
       await widget.save(_text.text.trim());
-      if (mounted) Navigator.of(context).pop();
+      if (dialog?.isCurrent ?? false) dialog!.navigator!.pop();
     } on Object catch (error) {
       if (mounted) {
         setState(() {

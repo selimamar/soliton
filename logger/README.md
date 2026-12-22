@@ -5,7 +5,8 @@ so you can follow the run on your phone.
 
 - Standard library only (Python 3.9+). PyTorch is needed only for `run.watch()`.
 - Saves everything to disk first and uploads in the background, so a slow or
-  broken network never slows down or loses your training run.
+  broken network never slows down or loses your training run. A full disk
+  doesn't stop it either (see Offline, and uploading later).
 - Marks the run as crashed, with the error, when your script dies.
 
 ## Install
@@ -102,7 +103,14 @@ run.finish()
 
 Or `with soliton.init(...) as run:`, which finishes (or marks the run as
 crashed) for you. If you forget both, the run is still finished when the
-script ends, or marked crashed with the exception when it dies.
+script ends, or marked crashed with the exception when it dies. Inside
+`with`, `sys.exit()` or `sys.exit(0)` finishes the run and any other exit
+code marks it crashed; without `with`, the logger can't see the exit code, so
+call `run.finish("crashed", "why")` before a `sys.exit(1)`.
+
+Processes the script forks (e.g. a DataLoader's workers on Linux) may call
+`run.log`, but only the process that started the run ends it; what they print
+isn't sent.
 
 Set the server and token in the environment (keep the token out of your code):
 
@@ -466,8 +474,9 @@ run = soliton.init("fno-ns", datasets=[ds])     # listed under the dataset
 - A run or simulation that writes a dataset registers it with
   `run.register_dataset(path, ...)` (or `sim.register_dataset`): the app
   then shows what made it and on which machine.
-- Without a server (or if it's unreachable), datasets are saved to
-  `$SOLITON_DIR/datasets` and uploaded by `soliton sync`.
+- Without a server (or if it's unreachable or refuses the token), datasets
+  are saved to `$SOLITON_DIR/datasets` and uploaded by `soliton sync`; the
+  script goes on.
 
 From a shell, without writing Python:
 
@@ -599,6 +608,7 @@ Without installing (the logger on `PYTHONPATH`, e.g. on a cluster),
 ```bash
 soliton sync                      # every run in ./soliton-runs
 soliton sync path/to/run-folder   # one run
+soliton sync --all                # everything again (a server restored from a backup)
 ```
 
 `sync` only sends what the server doesn't have yet, and the server ignores
@@ -606,10 +616,23 @@ duplicates, so running it twice is harmless. With `SOLITON_MODE=offline`,
 nothing is uploaded during training. Use it where there's no internet, then
 `sync` from a machine that has it.
 
-A server older than the logger may not take its newer records (training
-health warnings, pictures). Then the logger says so once and sends the rest
-without them, so the run's metrics still arrive; update the server to keep
-those too.
+`sync` goes by what each run's folder says was uploaded (`upload.json`). A
+server restored from an older backup lacks runs, or their latest records,
+that the folder counts as sent: `soliton sync --all` sends everything again.
+Runs you deleted on the server since come back too, so name the folders of
+the runs you want if there are some.
+
+**A full disk** (or a quota, or a folder that can't be written) doesn't stop
+the script: the logger says so once, keeps new records in memory (up to
+64 MB) and uploads them from there, and writes them once there is room. If
+some are neither saved nor uploaded when the run ends, it says how many. A
+job killed while it wrote a line loses that line only.
+
+**What the server refuses** (an invalid value, a number too large for its
+database) is skipped with a message, and everything else still goes. A server
+older than the logger may not take its newer records (training health
+warnings, pictures). Then the logger says so once and sends the rest without
+them, so the run's metrics still arrive; update the server to keep those too.
 
 ## Reproducing a run
 
@@ -636,7 +659,8 @@ security), the server lets only requests carrying it change that run, so a
 leaked job token can't touch runs it didn't start. A job continuing a run
 (`init(id=...)`) from the same folder finds the key there; from another
 directory or machine, copy that file, or set `SOLITON_RUN_KEY` to its
-contents. With the main token, the key isn't needed.
+contents (`soliton sbatch --id` and `soliton queue` use it too). With the
+main token, the key isn't needed.
 
 The logger never follows a redirect (uploading, `soliton setup`,
 `soliton.runs()`): it would send the token wherever one points, another
@@ -651,7 +675,8 @@ the run every 30 seconds, and shown on its Overview: for a crashed run, the
 end of the output with the traceback, first thing. It still goes where it
 went too (the terminal, Slurm's `.out` file). The server keeps the last 1,000
 lines. Progress bars keep only their last frame, colours are removed, and a
-line is cut at 1,000 characters.
+line is cut at 1,000 characters. A job that continues a run adds its output
+after the earlier job's.
 Secret-looking values in it are hidden the same way as in the job script.
 
 Only Python's own output is seen: what a C library or a subprocess writes

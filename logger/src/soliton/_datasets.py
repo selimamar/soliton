@@ -322,10 +322,11 @@ def _fingerprint(path: Path, files: Iterable[Path]) -> str:
 
 
 def upload(dataset: Dataset, server: Optional[str], token: Optional[str],
-           directory: Optional[os.PathLike] = None) -> bool:
-    """Sends [dataset] to the server; without one (or if it's unreachable),
-    saves it to [directory]/datasets for `soliton sync`. True if sent."""
-    from ._upload import ApiClient, RetryLater
+           directory: Optional[os.PathLike] = None, *, strict: bool = False) -> bool:
+    """Sends [dataset] to the server; without one (or if it's unreachable or
+    refuses it), saves it to [directory]/datasets for `soliton sync`. True if
+    sent. Never stops a script; [strict]: raises UploadError if refused."""
+    from ._upload import ApiClient, RetryLater, UploadError
 
     if server and token:
         try:
@@ -334,10 +335,21 @@ def upload(dataset: Dataset, server: Optional[str], token: Optional[str],
         except RetryLater as error:
             print(f"soliton: server unreachable ({error}); saving dataset {dataset.id}",
                   file=sys.stderr)
+        except (UploadError, LookupError) as error:
+            if strict:
+                raise
+            print(f"soliton: the server refused dataset {dataset.id} ({error}); saving it",
+                  file=sys.stderr)
     folder = Path(directory or os.environ.get("SOLITON_DIR") or "soliton-runs") / "datasets"
-    private_dir(folder)
-    with open_private(folder / f"{dataset.id}.json", "w") as file:
-        file.write(dumps(dataset.description))
+    try:
+        private_dir(folder)
+        with open_private(folder / f"{dataset.id}.json", "w") as file:
+            file.write(dumps(dataset.description))
+    except OSError as error:
+        if strict:
+            raise
+        print(f"soliton: could not save dataset {dataset.id}: {error}", file=sys.stderr)
+        return False
     print(f"soliton: saved dataset {dataset.id} to {folder}; upload it with `soliton sync`",
           file=sys.stderr)
     return False
@@ -347,5 +359,8 @@ def saved_datasets(folder: Path) -> List[tuple]:
     """(id, description, file) for each dataset saved in [folder]/datasets."""
     found = []
     for file in sorted((folder / "datasets").glob("*.json")):
-        found.append((file.stem, json.loads(file.read_text()), file))
+        try:
+            found.append((file.stem, json.loads(file.read_text(encoding="utf-8")), file))
+        except (OSError, ValueError) as error:  # E.g. cut short by a full disk.
+            print(f"dataset {file.stem}: skipped, {file} can't be read: {error}", file=sys.stderr)
     return found

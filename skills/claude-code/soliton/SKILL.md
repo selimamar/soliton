@@ -137,6 +137,10 @@ with soliton.init(
   (`$SOLITON_DIR/<run id>/key`) is there, and with a job token a run only
   accepts updates carrying it (else set `SOLITON_RUN_KEY` to the file's
   contents).
+- A script that ends itself on an error with `sys.exit(1)`: inside the
+  `with` block the run is marked crashed; without `with`, the logger can't
+  see the exit code and the run counts as finished, so call
+  `run.finish("crashed", "why")` first.
 - `run.should_stop()` turns `True` when the user presses Stop in the app:
   check it where the script can save a checkpoint (the end of an epoch, or
   every N steps) and leave the loop. Use the script's own checkpoint code;
@@ -360,7 +364,9 @@ exec python3 train.py                    # exec: Python must be the job script t
 - Sherlock's compute nodes reach the internet and the test server, so runs
   report live. Offline runs (or if the server was down) upload later from a
   login node, by hand: `python3 -m soliton sync $SCRATCH/soliton-runs` (with
-  `PYTHONPATH` set and the server's env sourced). Never in a loop.
+  `PYTHONPATH` set and the server's env sourced). Never in a loop. Only for
+  a server restored from a backup: `sync --all`, which sends everything
+  again (runs the user deleted since come back too).
 - System metrics (CPU, memory against `--mem`, GPUs) are the whole job's,
   read from its cgroup: nothing to add.
 - Job arrays: `name=f"sweep-{os.environ['SLURM_ARRAY_TASK_ID']}"` or the

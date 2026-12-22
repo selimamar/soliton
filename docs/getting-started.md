@@ -398,6 +398,8 @@ errors) is in [What the numbers mean](what-the-numbers-mean.md).
 | The run isn't in the app | The job didn't have `SOLITON_SERVER`/`SOLITON_TOKEN`, or couldn't reach the server: the run is saved in `SOLITON_DIR`; `soliton sync` uploads it |
 | "Lost contact" | The job stopped sending for 10 minutes: killed (out of memory, node failure) or lost its network. It turns live again if data arrives |
 | Crashed at the time limit with no message, or only after 10 minutes | The job script runs `python` without `exec`, or lacks `--signal=B:TERM@60` |
+| Runs, or their latest points, are missing after the server was restored from a backup | The jobs' folders count them as already sent: `soliton sync --all` sends everything again (also runs deleted since the backup; name the folders of the runs you want to avoid that) |
+| "can't write to …" in the job's output | The disk or quota is full. The job goes on, and the logger keeps new records in memory and uploads them from there: free some space before it ends |
 | "The server rejected the token" | The token changed or was mistyped: Settings → Server |
 | A continued run's job gets 403 with the job token | It can't find the run's key: run it with the same `SOLITON_DIR` as the first job (the key is in `<SOLITON_DIR>/<run id>/key`), or set `SOLITON_RUN_KEY` to that file's contents |
 | "That's the job token" | The app needs the server's main token; the job token is for job scripts |

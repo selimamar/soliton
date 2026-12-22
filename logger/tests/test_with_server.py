@@ -383,3 +383,67 @@ def test_setup_tells_the_main_token_the_job_token_and_a_wrong_one_apart(database
         assert check_token(server.url, TOKEN)[0] == MAIN
         assert check_token(server.url, job)[0] == JOB
         assert check_token(server.url, "not-the-token-at-all")[0] == WRONG
+
+
+def test_an_invalid_record_costs_only_itself(tmp_path, database_url, capsys):
+    with LiveServer(database_url) as server:
+        run = soliton.init("odd", server=server.url, token=TOKEN, dir=str(tmp_path),
+                           system_metrics=False, capture_output=False)
+        for step in range(20):
+            run.log({"train/loss": 1.0}, step=step)
+            if step in (3, 11):
+                run._files.append({"type": "metrics", "step": step, "values": {"x": "not a number"}})
+        run.finish()
+        [series] = server.get(f"/api/runs/{run.id}/metrics")
+        assert len(series["points"]) == 20
+        assert server.get(f"/api/runs/{run.id}")["status"] == "finished"
+        assert "skipped 2 records the server rejected" in capsys.readouterr().err
+
+
+def test_sync_all_fills_a_server_restored_from_an_older_backup(tmp_path, database_url, monkeypatch):
+    with LiveServer(database_url) as server:
+        run = soliton.init("after-backup", server=server.url, token=TOKEN, dir=str(tmp_path),
+                           system_metrics=False)
+        for step in range(5):
+            run.log({"train/loss": 1.0}, step=step)
+        run.finish()
+        # The backup is from before the run.
+        httpx.delete(f"{server.url}/api/runs/{run.id}",
+                     headers={"Authorization": f"Bearer {TOKEN}"}).raise_for_status()
+        monkeypatch.setenv("SOLITON_SERVER", server.url)
+        monkeypatch.setenv("SOLITON_TOKEN", TOKEN)
+        with pytest.raises(SystemExit):
+            cli_main(["sync", str(tmp_path)])
+        assert server.get("/api/runs") == [], "as far as it knows, the server has it all"
+        with pytest.raises(SystemExit):
+            cli_main(["sync", "--all", str(tmp_path)])
+        stored = server.get(f"/api/runs/{run.id}")
+        assert (stored["status"], stored["currentStep"]) == ("finished", 4)
+
+
+def test_a_dataset_the_server_refuses_does_not_stop_the_script(tmp_path, database_url, capsys,
+                                                               monkeypatch):
+    np = pytest.importorskip("numpy")
+    np.save(tmp_path / "data.npy", np.zeros((4, 8)))
+    with LiveServer(database_url) as server:
+        run = soliton.init("wrong-token", server=server.url, token="nope", dir=str(tmp_path / "runs"),
+                           system_metrics=False, datasets=[tmp_path / "data.npy"])
+        run.finish(timeout=5)
+        assert "refused dataset data" in capsys.readouterr().err
+        assert (tmp_path / "runs" / "datasets" / "data.json").exists(), "for soliton sync"
+        # From a shell, it is an error.
+        monkeypatch.setenv("SOLITON_SERVER", server.url)
+        monkeypatch.setenv("SOLITON_TOKEN", "nope")
+        with pytest.raises(SystemExit) as end:
+            cli_main(["data", "add", str(tmp_path / "data.npy")])
+        assert end.value.code == 1
+
+
+def test_a_continued_runs_output_follows_the_first_jobs(tmp_path, database_url):
+    with LiveServer(database_url) as server:
+        for text in ("first job", "second job"):
+            run = soliton.init("long", id="long", server=server.url, token=TOKEN,
+                               dir=str(tmp_path), system_metrics=False)
+            print(text)
+            run.finish()
+        assert server.get("/api/runs/long/output")["lines"] == ["first job", "second job"]

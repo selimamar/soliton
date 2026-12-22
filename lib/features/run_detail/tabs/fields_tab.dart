@@ -149,7 +149,8 @@ class _FieldsTabState extends ConsumerState<FieldsTab> {
           final s? when s.name == field.name => s,
           _ => null,
         };
-        final loading = snapshotValue.isLoading || snapshot?.step != step.step;
+        final failed = snapshotValue.hasError && !snapshotValue.isLoading;
+        final loading = !failed && (snapshotValue.isLoading || snapshot?.step != step.step);
 
         return SpacedListView(
           children: [
@@ -173,7 +174,7 @@ class _FieldsTabState extends ConsumerState<FieldsTab> {
               onChanged: (i) =>
                   setState(() => _step = i == field.steps.length - 1 ? null : field.steps[i].step),
             ),
-            if (snapshotValue.hasError && !loading)
+            if (failed)
               _SnapshotError(onRetry: () => ref.invalidate(fieldSnapshotProvider(key)))
             else if (snapshot == null)
               const SectionCard(

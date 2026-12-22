@@ -255,3 +255,24 @@ def test_a_queued_run_that_was_replaced_meanwhile_is_skipped():
     slurm = FakeSlurm(sacct={"52339999": "sherlock|CANCELLED by 1\n"})
     assert refresh(server, slurm, now=NOW, say=lambda _: None) == 2
     assert server.events[0][0] == "cancelled", "the others still go on"
+
+
+def test_soliton_queue_sends_the_key_given_in_the_environment(tmp_path, monkeypatch):
+    """A run continued from another folder with SOLITON_RUN_KEY: `soliton
+    sbatch --id` sent that key, so updating the job needs it too."""
+    monkeypatch.setenv("SOLITON_DIR", str(tmp_path))
+    monkeypatch.setenv("SOLITON_RUN_KEY", "the-given-key-0123456789")
+    (tmp_path / "from-here").mkdir()
+    (tmp_path / "from-here" / "key").write_text("the-saved-key-0123456789\n")
+    server = FakeServer([queued("continued", "52340117"), queued("from-here", "52340200"),
+                         queued("queued-52340300", "52340300"), queued("cancelled", "52339999")])
+    keys = {}
+    server.put_run = lambda run_id, body, run_key=None: keys.update({run_id: run_key})
+    server.post_events = lambda run_id, events, run_key=None: keys.update({run_id: run_key})
+    slurm = FakeSlurm(sacct={"52339999": "sherlock|CANCELLED by 1\n"})
+    refresh(server, slurm, now=NOW, say=lambda _: None)
+    assert keys == {
+        "continued": "the-given-key-0123456789", "cancelled": "the-given-key-0123456789",
+        "from-here": "the-saved-key-0123456789",
+        "queued-52340300": None,  # A placeholder: that key is another run's.
+    }

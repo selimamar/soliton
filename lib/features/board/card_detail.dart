@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,6 +42,10 @@ class _CardDetailState extends ConsumerState<CardDetail> {
   late final Board _board;
   PlacedCard? _shown;
 
+  /// What each text field was last filled with: one that holds something
+  /// else was edited here, and only those are saved.
+  final _filled = <TextEditingController, String>{};
+
   @override
   void initState() {
     super.initState();
@@ -55,12 +61,28 @@ class _CardDetailState extends ConsumerState<CardDetail> {
     }
   }
 
+  /// Shows [card]'s texts, except in the fields being edited here.
   void _fill(BoardCard card) {
-    _title.text = card.title;
-    _project.text = card.project;
-    _tag.text = card.tag ?? '';
-    _notes.text = card.notes;
+    for (final (field, text) in [
+      (_title, card.title),
+      (_project, card.project),
+      (_tag, card.tag ?? ''),
+      (_notes, card.notes),
+    ]) {
+      final same = field.text.trim() == text.trim();
+      if (!same && _edited(field)) continue;
+      if (!same) {
+        final cursor = field.selection.isValid ? field.selection.extentOffset : -1;
+        field.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: math.min(cursor, text.length)),
+        );
+      }
+      _filled[field] = field.text;
+    }
   }
+
+  bool _edited(TextEditingController field) => field.text != (_filled[field] ?? '');
 
   /// Kept from when the panel was on screen: [dispose] may not look up
   /// the tree, and a save it starts can fail after the panel is gone.
@@ -91,13 +113,15 @@ class _CardDetailState extends ConsumerState<CardDetail> {
     final placed = _shown;
     if (placed == null) return;
     final card = placed.card;
-    final title = _title.text.trim();
-    final tag = _tag.text.trim();
+    String text(TextEditingController field, String now) =>
+        _edited(field) ? field.text.trim() : now;
+    final title = text(_title, card.title);
+    final tag = text(_tag, card.tag ?? '');
     final changed = card.copyWith(
       title: title.isEmpty ? card.title : title,
-      project: _project.text.trim(),
+      project: text(_project, card.project),
       tag: () => tag.isEmpty ? null : tag,
-      notes: _notes.text.trim(),
+      notes: text(_notes, card.notes),
     );
     if (changed.title == card.title &&
         changed.project == card.project &&
@@ -118,13 +142,22 @@ class _CardDetailState extends ConsumerState<CardDetail> {
 
   Future<void> _save(PlacedCard placed, {bool disposing = false}) async {
     _shown = placed;
-    final messenger = disposing ? _messenger : ScaffoldMessenger.maybeOf(context);
+    // The board can't change while the tree is being built, which is when
+    // [dispose] runs: right after.
+    if (disposing) await null;
+    await _report(() => _board.save(placed));
+  }
+
+  /// Runs [save]; says so if it failed.
+  Future<void> _report(Future<void> Function() save) async {
     try {
-      await _board.save(placed);
+      await save();
     } on Object catch (error) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text("Couldn't save the card. ${describeError(error).message}")),
-      );
+      if (_messenger case final messenger? when messenger.mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text("Couldn't save the card. ${describeError(error).message}")),
+        );
+      }
     }
   }
 
@@ -171,11 +204,13 @@ class _CardDetailState extends ConsumerState<CardDetail> {
     final placed = _shown;
     if (placed == null) return;
     final now = DateTime.now();
+    final due = placed.card.due ?? now;
     final day = await showDatePicker(
       context: context,
-      initialDate: placed.card.due ?? now,
-      firstDate: DateTime(now.year - 2),
-      lastDate: DateTime(now.year + 5),
+      initialDate: due,
+      // The due date may be outside them (an old card, an agent's).
+      firstDate: DateTime(math.min(now.year - 2, due.year)),
+      lastDate: DateTime(math.max(now.year + 5, due.year + 1)),
     );
     if (day != null) _change((c) => c.copyWith(due: () => day));
   }
@@ -213,10 +248,8 @@ class _CardDetailState extends ConsumerState<CardDetail> {
         child: Padding(padding: EdgeInsets.all(24), child: Text('This card is gone.')),
       );
     }
-    // Someone else's edit (another device): show it, unless typing here.
-    if (_shown != null && _shown!.card.updatedAt != placed.card.updatedAt) {
-      if (!_textFocus.any((f) => f.hasFocus)) _fill(placed.card);
-    }
+    // Saved, or someone else's edit (another device, an agent).
+    if (_shown != null && _shown!.card.updatedAt != placed.card.updatedAt) _fill(placed.card);
     _shown = placed;
     final card = placed.card;
     final servers = ref.watch(serversProvider);
@@ -275,7 +308,8 @@ class _CardDetailState extends ConsumerState<CardDetail> {
         const SizedBox(height: 8),
         ColumnChoice(
           value: card.column,
-          onChanged: (column) => _board.move(placed.key, project: card.project, column: column),
+          onChanged: (column) =>
+              _report(() => _board.move(placed.key, project: card.project, column: column)),
         ),
         const SizedBox(height: 12),
         ProjectField(

@@ -54,10 +54,14 @@ from ._util import (
 from ._watch import LayerFilter, Watcher, architecture
 
 MODES = ("online", "offline", "disabled")
+PER_RECORD = 1000  # Values (or layers) the server takes in one record.
 
 
 def _say(message: str) -> None:
-    print(f"soliton: {message}", file=sys.stderr, flush=True)
+    try:
+        print(f"soliton: {message}", file=sys.stderr, flush=True)
+    except Exception:
+        pass  # No stderr any more, or a signal came in the middle of a print.
 
 
 class Run:
@@ -150,8 +154,9 @@ class Run:
         # Asked from the app to stop (see should_stop()).
         self._stop = threading.Event()
         self._checks_stop = False
-        self._files = RunFiles(self.directory)
+        self._files = RunFiles(self.directory, _say)
         self._lock = threading.RLock()
+        self._pid = os.getpid()  # A forked child may log, but not end the run.
         self._last_step = -1
         self._epoch: Optional[int] = None
         self._watcher: Optional[Watcher] = None
@@ -179,7 +184,7 @@ class Run:
             self._monitor = SystemMonitor(self._log_system, interval=system_interval)
             self._monitor.start()
         if _capture_output(capture_output):
-            self._output = OutputCapture(self._log_output)
+            self._output = OutputCapture(self._log_output, first=self._files.next_output_line())
             self._output.start()
         _register(self)
 
@@ -234,7 +239,11 @@ class Run:
                 raise ValueError("step must be 0 or more")
             self._last_step = max(self._last_step, step)
             if epoch is not None:
-                self._epoch = int(epoch)
+                epoch = int(epoch)
+                if epoch >= 0:
+                    self._epoch = epoch
+                else:
+                    self._warn_once("epoch", f"ignoring epoch {epoch}: it must be 0 or more")
             values = {}
             numbers = {}
             for key, value in metrics.items():
@@ -242,18 +251,25 @@ class Run:
                 if number is None:
                     self._warn_once(f"type:{key}", f"skipping {key!r}: not a number ({type(value).__name__})")
                     continue
-                numbers[str(key)[:200]] = number
-                values[str(key)[:200]] = encode_float(number)
+                name = str(key)[:200] or "unnamed"
+                numbers[name] = number
+                values[name] = encode_float(number)
             now = utc_now_iso()
             if values:
                 event = {"type": "metrics", "step": step, "time": now, "values": values}
                 if self._epoch is not None:
                     event["epoch"] = self._epoch
-                self._files.append(event)
+                if len(values) <= PER_RECORD:
+                    self._files.append(event)
+                else:
+                    items = list(values.items())
+                    for i in range(0, len(items), PER_RECORD):
+                        self._files.append({**event, "values": dict(items[i:i + PER_RECORD])})
             if self._watcher is not None:
                 layers = self._watcher.collect()
-                if layers:
-                    self._files.append({"type": "layers", "step": step, "time": now, "layers": layers})
+                for i in range(0, len(layers), PER_RECORD):
+                    self._files.append({"type": "layers", "step": step, "time": now,
+                                        "layers": layers[i:i + PER_RECORD]})
             diverged = self._check_health(numbers, step, now)
         if diverged is not None:
             self.finish("crashed", diverged)
@@ -600,11 +616,16 @@ class Run:
         waiting up to [timeout] seconds."""
         if status not in ("finished", "crashed"):
             raise ValueError("status must be 'finished' or 'crashed'")
+        if os.getpid() != self._pid:
+            return  # A forked child (a data loader's worker): the run goes on without it.
         if status == "finished" and not message and self._stop.is_set():
             message = f"Stopped from the app at step {max(self._last_step, 0):,}."
         output = self._output
         if output is not None and not self._finished:
-            output.stop()  # The last lines, before the status (outside the lock).
+            try:
+                output.stop()  # The last lines, before the status (outside the lock).
+            except Exception:
+                pass
         with self._lock:
             if self._finished:
                 return
@@ -620,19 +641,33 @@ class Run:
                 self._watcher.remove()
         _unregister(self)
         uploader = self._uploader
+        done = True
         if uploader is not None:
             done = uploader.flush(timeout)
             uploader.stop()
-            if not done:
-                _say(f"could not upload everything (server unreachable?); the run is saved in "
-                     f"{self.directory}. Upload it later with: soliton sync {self.directory}")
-        self._files.close()
+        lost = self._files.close()
+        if lost:
+            _say(f"{lost:,} records are lost: {self.directory} couldn't be written (disk full?), "
+                 "and they weren't uploaded")
+        if not done:
+            _say(f"could not upload everything (server unreachable?); the run is saved in "
+                 f"{self.directory}. Upload it later with: soliton sync {self.directory}")
+
+    def _after_fork(self) -> None:
+        """In a forked child (a data loader's worker): it can log to the run,
+        which its parent uploads and ends. What it prints isn't kept."""
+        self._lock = threading.RLock()  # Another thread may have held it.
+        self._files.after_fork()
+        if self._output is not None:
+            self._output.detach()
+            self._output = None
 
     def __enter__(self) -> "Run":
         return self
 
     def __exit__(self, kind, error, _traceback) -> None:
-        if error is None:
+        # `sys.exit()` is how many scripts end well.
+        if error is None or (isinstance(error, SystemExit) and error.code in (None, 0)):
             self.finish()
         else:
             self._add_traceback(kind, error, _traceback)
@@ -789,13 +824,17 @@ def _register(run: Run) -> None:
     previous_hook = sys.excepthook
 
     def excepthook(kind, error, traceback):
-        for active in list(_active):
-            active._add_traceback(kind, error, traceback)
-            active.finish("crashed", _describe(kind, error), timeout=30)
-        previous_hook(kind, error, traceback)
+        try:
+            for active in list(_active):
+                active._add_traceback(kind, error, traceback)
+                active.finish("crashed", _describe(kind, error), timeout=30)
+        finally:
+            previous_hook(kind, error, traceback)
 
     sys.excepthook = excepthook
     atexit.register(_finish_all)
+    if hasattr(os, "register_at_fork"):  # Not on Windows.
+        os.register_at_fork(after_in_child=_after_fork)
 
     # Slurm sends SIGTERM at the time limit and on scancel. Python would die
     # without running atexit; record why first. Only if nobody else handles it.
@@ -811,16 +850,27 @@ def _unregister(run: Run) -> None:
     _active.discard(run)
 
 
+def _after_fork() -> None:
+    for run in list(_active):
+        run._after_fork()
+
+
 def _finish_all() -> None:
     for run in list(_active):
-        run.finish(timeout=30)
+        try:
+            run.finish(timeout=30)
+        except Exception:
+            pass  # The others still end.
 
 
 def _on_sigterm(signum, _frame) -> None:
     for run in list(_active):
         reason = (STOPPED_BY_SIGTERM_FROM_APP if run._stop.is_set()
                   else _sigterm_reason(run._description.get("system")))
-        run.finish("crashed", reason, timeout=15)
+        try:
+            run.finish("crashed", reason, timeout=15)
+        except Exception:
+            pass  # The process must still end.
     signal.signal(signum, signal.SIG_DFL)
     os.kill(os.getpid(), signum)
 

@@ -51,7 +51,8 @@ class OverviewScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Overview')),
       body: AsyncValueView(
         value: ref.watch(allRunsProvider),
-        keepDataWhileReloading: true,
+        // Not another server's, though.
+        keepDataWhileReloading: !ref.watch(allRunsProvider).isReloading,
         onRetry: () => ref.invalidate(allRunsProvider),
         data: (all) {
           // Both optional: the Overview works without them.

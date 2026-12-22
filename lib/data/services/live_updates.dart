@@ -145,7 +145,10 @@ class _Link {
   /// Bumped at each new attempt, so a replaced socket is ignored.
   var epoch = 0;
   var attempt = 0;
-  var wasLive = false;
+
+  /// Whether changes may have been missed: it was live before, or the
+  /// server couldn't be reached when the lists were first asked for.
+  var missed = false;
   var status = LiveStatus.connecting;
 
   String id(String raw) => prefix == null ? raw : '$prefix~$raw';
@@ -310,6 +313,7 @@ class LiveUpdates extends Notifier<LiveStatus> {
   }
 
   void _retryLater(_Link link, int generation) {
+    link.missed = true;
     link.status = LiveStatus.connecting;
     _update();
     final delay = Duration(seconds: math.min(60, 1 << math.min(link.attempt, 6))); // 1 s … 60 s
@@ -329,9 +333,8 @@ class LiveUpdates extends Notifier<LiveStatus> {
     switch (message['type']) {
       case 'ready':
         link.attempt = 0;
-        // After a reconnect, changes may have been missed: refresh it all.
-        if (link.wasLive) _refreshEverything();
-        link.wasLive = true;
+        if (link.missed) _refreshEverything();
+        link.missed = true;
         link.status = LiveStatus.live;
         _update();
       case 'error':

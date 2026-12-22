@@ -47,7 +47,7 @@ def sync(args) -> int:
         for dataset_id, description, file in saved_datasets(Path(root)):
             try:
                 client.put_dataset(dataset_id, description)
-            except (RetryLater, UploadError) as error:
+            except (RetryLater, UploadError, LookupError) as error:
                 print(f"dataset {dataset_id}: failed: {error}", file=sys.stderr)
                 failures += 1
                 continue
@@ -60,9 +60,13 @@ def sync(args) -> int:
     for folder in folders:
         files = RunFiles(folder)
         try:
+            if args.all:
+                files.set_uploaded(client.server, 0)
             sent = upload_pending(files, client, lambda m: print(f"  {m}", file=sys.stderr))
-        except (RetryLater, UploadError) as error:
-            print(f"{folder.name}: failed: {error}", file=sys.stderr)
+        except Exception as error:  # Whatever is wrong with one, the others still go.
+            known = isinstance(error, (RetryLater, UploadError))
+            print(f"{folder.name}: failed: {'' if known else type(error).__name__ + ': '}{error}",
+                  file=sys.stderr)
             failures += 1
             continue
         print(f"{folder.name}: " + (f"uploaded {sent:,} records" if sent else "up to date"))
@@ -98,8 +102,8 @@ def data(args) -> int:
             failures += 1
             continue
         try:
-            sent = upload_dataset(dataset, server, token)
-        except UploadError as error:
+            sent = upload_dataset(dataset, server, token, strict=True)
+        except (UploadError, LookupError, OSError) as error:
             print(f"{dataset.id}: failed: {error}", file=sys.stderr)
             failures += 1
             continue
@@ -206,6 +210,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     sync_parser.add_argument(
         "paths", nargs="*",
         help="run folders, or folders containing them (default: $SOLITON_DIR or ./soliton-runs)",
+    )
+    sync_parser.add_argument(
+        "--all", action="store_true",
+        help="send everything again, not only what the server hasn't had: to a server restored "
+             "from an older backup (runs deleted since come back too)",
     )
     sync_parser.add_argument("--server", help="default: $SOLITON_SERVER")
     sync_parser.add_argument("--token", help="default: $SOLITON_TOKEN (preferred: --token shows in ps)")

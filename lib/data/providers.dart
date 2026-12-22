@@ -70,6 +70,13 @@ class Servers extends Notifier<ServerList> {
     );
   }
 
+  /// Replaces the token of [connection]'s server, whichever one is shown.
+  void changeToken(ServerConnection connection) {
+    final server = state.servers.where((s) => s.address == connection.address).firstOrNull;
+    if (server == null) return;
+    _save(state.copyWith(tokens: {...state.tokens, server.id: connection.token}));
+  }
+
   /// Shows [id]'s server instead ([ServerList.allId]: every server's runs).
   void switchTo(String id) {
     if (state.servers.any((s) => s.id == id) ||
@@ -115,15 +122,37 @@ class Servers extends Notifier<ServerList> {
     // What an older app saved, now in the list.
     settings.setString(ServerList.legacyAddressKey, null).ignore();
     settings.setString(legacyTokenKey, null).ignore();
-    final tokens = ref.read(tokenStoreProvider);
-    _report(list.tokens.isEmpty ? tokens.delete() : tokens.write(list.encodeTokens()));
+    _tokensSaved = _tokensSaved.then((_) => _report(_saveTokens()));
+  }
+
+  /// One save of the tokens after another.
+  Future<void> _tokensSaved = Future.value();
+
+  Future<void> _saveTokens() async {
+    if (!ref.mounted) return;
+    final store = ref.read(tokenStoreProvider);
+    if (state.servers.any((s) => !state.tokens.containsKey(s.id))) {
+      // The tokens couldn't be read at the start (a keychain prompt was
+      // refused, say): read them now, or this would delete them. If it
+      // fails again, nothing is saved.
+      final saved = ServerList.decodeTokens(
+        await store.read(),
+        fallbackId: state.current?.id ?? state.servers.first.id,
+      );
+      final known = {for (final s in state.servers) s.id: ?saved[s.id]};
+      if (known.keys.any((id) => !state.tokens.containsKey(id))) {
+        state = state.copyWith(tokens: {...known, ...state.tokens});
+      }
+    }
+    final list = state;
+    await (list.tokens.isEmpty ? store.delete() : store.write(list.encodeTokens()));
   }
 
   /// Secure storage can fail (a keychain prompt was refused, say); the
   /// servers still work until the app quits.
-  void _report(Future<void> saving) => saving.catchError((Object error) {
+  Future<void> _report(Future<void> saving) => saving.catchError((Object error) {
     debugPrint('Could not save the server tokens ($error).');
-  }).ignore();
+  });
 }
 
 /// Makes the HTTP client for a connection (tests swap in a fake one).

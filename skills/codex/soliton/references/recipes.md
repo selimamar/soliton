@@ -54,6 +54,10 @@ with soliton.init(
   (`$SOLITON_DIR/<run id>/key`) is there, and with a job token a run only
   accepts updates carrying it (else set `SOLITON_RUN_KEY` to the file's
   contents).
+- A script that ends itself on an error with `sys.exit(1)`: inside the
+  `with` block the run is marked crashed; without `with`, the logger can't
+  see the exit code and the run counts as finished, so call
+  `run.finish("crashed", "why")` first.
 - `run.should_stop()` turns `True` when the user presses Stop in the app:
   check it where the script can save a checkpoint (the end of an epoch, or
   every N steps) and leave the loop. Use the script's own checkpoint code;

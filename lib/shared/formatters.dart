@@ -55,7 +55,8 @@ String formatCoordinate(double value) {
         .replaceFirst(RegExp(r'\.0e'), 'e')
         .replaceFirst('e+', 'e');
   }
-  var text = abs >= 1000 ? value.round().toString() : value.toStringAsPrecision(3);
+  // From 999.5: three digits of it would be "1.00e+3".
+  var text = abs >= 999.5 ? value.round().toString() : value.toStringAsPrecision(3);
   if (text.contains('.') && !text.contains('e')) {
     text = text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
   }

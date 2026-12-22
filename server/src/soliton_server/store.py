@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import math
 import os
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import Text, cast, delete, func, select, text
+from sqlalchemy import Text, cast, delete, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -46,7 +48,7 @@ from .db import (
     RunThinRow,
     ServerSettingRow,
 )
-from .floats import decode_float, downsample, encode_float, from_columns, to_columns
+from .floats import decode_float, downsample, encode_float, from_columns, sample_indices, to_columns
 from .schemas import (
     BoardCardIn,
     CurveEvent,
@@ -63,10 +65,10 @@ from .schemas import (
     RunNotesIn,
     StatusEvent,
 )
+from .series import Series, SeriesCache
 
 TRAIN_LOSS = "train/loss"
 SIM_TIME = "sim/t"  # A simulation's simulated time, logged as a metric.
-LOSS_PREVIEW_POINTS = 60
 _CHUNK = 500  # Rows per INSERT statement.
 # How long a compact waits to lock each PostgreSQL table before skipping it.
 COMPACT_LOCK_WAIT = "15s"
@@ -100,6 +102,10 @@ class RunNotLive(Exception):
 
 class RunNotEnded(Exception):
     """Only a run that has ended (finished or crashed) can be thinned."""
+
+
+class NumberTooLarge(Exception):
+    """A step or the like that the database has no room for."""
 
 
 class RunKeyRefused(Exception):
@@ -242,9 +248,12 @@ def _change(row: RunRow, event: str) -> Change:
 
 
 def _upsert(session: Session, table, rows: list[dict], keys: Sequence[str]) -> None:
-    """INSERT ... ON CONFLICT (keys) DO UPDATE, on SQLite or PostgreSQL."""
+    """INSERT ... ON CONFLICT (keys) DO UPDATE, on SQLite or PostgreSQL. Of
+    rows with the same keys, the last one counts: PostgreSQL refuses to update
+    a row twice in one statement."""
     if not rows:
         return
+    rows = list({tuple(row[key] for key in keys): row for row in rows}.values())
     dialect = session.get_bind().dialect.name
     if dialect == "postgresql":
         from sqlalchemy.dialects.postgresql import insert
@@ -256,12 +265,13 @@ def _upsert(session: Session, table, rows: list[dict], keys: Sequence[str]) -> N
         session.execute(stmt.on_conflict_do_update(index_elements=list(keys), set_=updates))
 
 
-def _series(name: str, points: list[tuple[int, float]], max_points: int) -> dict:
-    sampled = downsample(points, max_points, lambda p: p[1])
-    finite = [value for _, value in points if math.isfinite(value)]
+def _series(name: str, series: Series, max_points: int) -> dict:
+    steps, values = series.steps, series.values
+    finite = series.finite()
     return {
         "name": name,
-        "points": [{"step": step, "value": encode_float(value)} for step, value in sampled],
+        "points": [{"step": steps[i], "value": encode_float(values[i])}
+                   for i in sample_indices(values, max_points)],
         # Over every point: downsampling keeps each bucket's extremes, so the
         # points' own mean leans toward (min + max) / 2.
         "mean": sum(finite) / len(finite) if finite else None,
@@ -326,6 +336,41 @@ def _encode_floats(value):
 
 def _default_architecture(name: str) -> dict:
     return {"name": name, "type": "Model", "ownParameters": 0, "children": []}
+
+
+def _set_output_aside(session: Session, run_id: str) -> None:
+    """Numbers the lines kept of a run's output below zero, as a new process
+    takes the run over: its logger may count from 0 again (one that starts in
+    another folder), and its lines come after these, not in their place."""
+    kept = session.execute(
+        select(RunOutputRow.number, RunOutputRow.line)
+        .where(RunOutputRow.run_id == run_id).order_by(RunOutputRow.number)).all()
+    if not kept:
+        return
+    session.execute(delete(RunOutputRow).where(RunOutputRow.run_id == run_id))
+    _upsert(session, RunOutputRow,
+            [{"run_id": run_id, "number": i - len(kept), "line": line}
+             for i, (_, line) in enumerate(kept)], ("run_id", "number"))
+
+
+def _brief_model(tree: object) -> object:
+    """A model for the runs list: its class and parameters, without its
+    network diagram and with all its layers as one. The list is every run, so
+    it would be mostly layers, which only a run's own page shows. (One layer
+    is left to tell it from a model whose layers weren't recorded.)"""
+    if not isinstance(tree, dict):
+        return tree
+    brief = {key: value for key, value in tree.items() if key not in ("flow", "input")}
+    if tree.get("children"):
+        inside, layers = 0, list(tree["children"])
+        while layers:
+            layer = layers.pop()
+            if isinstance(layer, dict):
+                own = layer.get("ownParameters")
+                inside += int(own) if isinstance(own, (int, float)) and math.isfinite(own) else 0
+                layers.extend(layer.get("children") or [])
+        brief["children"] = [{"name": "", "type": "", "ownParameters": inside, "children": []}]
+    return brief
 
 
 def _aware(moment: datetime) -> datetime:
@@ -393,11 +438,20 @@ class Store:
     def __init__(self, sessions: sessionmaker, clock: Callable[[], datetime] = utcnow):
         self._sessions = sessions
         self._clock = clock
+        # The largest number an INTEGER column holds.
+        sqlite = sessions.kw["bind"].dialect.name == "sqlite"
+        self._largest = 2**63 - 1 if sqlite else 2**31 - 1
+        # run id -> the start its logger gave, where that was after the time
+        # here (a fast clock): the same start again isn't a new process.
+        self._fast_starts: dict[str, datetime] = {}
         # (run id, time limit) already warned about, so each job warns once.
         # Kept in memory: after a restart a run may warn once more.
         self._time_limit_warned: set[tuple[str, str]] = set()
         # (run id, kind) -> when its last "health" alert went (HEALTH_ALERT_GAP).
         self._health_alerted: dict[tuple[str, str], datetime] = {}
+        # Every write of metric points must be announced to it (`changed`),
+        # after its commit.
+        self._curves = SeriesCache()
 
     # Runs -----------------------------------------------------------------
 
@@ -424,7 +478,7 @@ class Store:
             if row is not None:
                 # `soliton queue` refreshing what Slurm says of a waiting job
                 # knows no run keys; that is all it can change.
-                refresh = body.queued and body.updateOnly and row.status == "queued"
+                refresh = body.queued and row.status == "queued"
                 keyless = self._check_writer(session, row, writer, run_key, queue_refresh=refresh)
             if row is not None and body.queued:
                 return self._requeue(session, row, body, now, slurm_only=keyless)
@@ -457,6 +511,8 @@ class Store:
                     # original start, from before it ended, and changes nothing.
                     restarted = min(body.startedAt, now)
                     ended = row.ended_at
+                    if self._fast_starts.get(run_id) == body.startedAt:
+                        restarted = row.started_at  # The same process, its clock ahead of ours.
                     if row.status != "live" and ended is not None and _aware(restarted) > _aware(ended):
                         row.status, row.status_message, row.ended_at = "live", None, None
                         row.lost_contact = False
@@ -467,13 +523,18 @@ class Store:
                         # A new process took over a run that never said it
                         # ended (killed outright, before the server noticed).
                         self._end_job(session, row, now, "Ended without a word: a new job took over")
+                        self._mark_resume(session, row)
                         new_job = True
-                    row.started_at = restarted
+                    # Never back: an earlier process's description sent again
+                    # (`soliton sync`) isn't the one that runs now.
+                    row.started_at = max(_aware(restarted), _aware(row.started_at))
+            if body.startedAt is not None and body.startedAt > now:
+                self._fast_starts[run_id] = body.startedAt
             row.name = body.name
             row.project = body.project
             row.host = body.host
-            row.total_steps = body.totalSteps
-            row.total_epochs = body.totalEpochs
+            row.total_steps = min(body.totalSteps, self._largest)
+            row.total_epochs = min(body.totalEpochs, self._largest)
             row.hyperparameters = dict(body.hyperparameters)
             row.architecture = body.architecture or _default_architecture(body.name)
             if body.system is not None:
@@ -504,9 +565,8 @@ class Store:
             started_job = (event in ("created", "started", "revived") and not body.queued) or new_job
             if started_job:
                 self._start_job(session, row, body.system)
-            if event == "created" and not body.queued:
-                changes = self._take_over_queued(session, run_id, body.system, writer)
             if started_job:
+                changes = self._take_over_queued(session, run_id, body.system, writer)
                 was_queued = event == "started" or any(c.event == "deleted" for c in changes)
                 alert = self._job_started(session, row, was_queued, now)
                 if alert is not None:
@@ -562,7 +622,8 @@ class Store:
         [queue_refresh]: `soliton queue` updating or ending a queued run. A
         placeholder from `soliton sbatch` has no key, so the job token may
         do that without one; a queued run that has a key (`sbatch --id`)
-        still needs it. Returns True for such a keyless refresh, which may
+        still needs it. Returns True for such a refresh of a run without a
+        key (one sent with it isn't kept: anyone could send one), which may
         only change what Slurm says of the job (see _requeue).
         Raises RunKeyRefused."""
         stored = session.get(RunKeyRow, row.id)
@@ -575,8 +636,10 @@ class Store:
                 raise RunKeyRefused(row.id)
             return False
         if queue_refresh:
-            return not run_key
-        if row.status not in ("queued", "live"):
+            return True
+        # One that lost contact may be back (an older logger, which has no
+        # keys, after a while without network).
+        if row.status not in ("queued", "live") and not row.lost_contact:
             raise RunKeyRefused(row.id)
         if run_key:
             session.add(RunKeyRow(run_id=row.id, key_hash=run_key_hash(run_key)))
@@ -588,6 +651,8 @@ class Store:
         last = session.scalars(
             select(RunJobRow).where(RunJobRow.run_id == row.id).order_by(RunJobRow.seq.desc())
         ).first()
+        if last is not None:
+            _set_output_aside(session, row.id)
         slurm = _slurm_of(system)
         session.add(RunJobRow(
             run_id=row.id,
@@ -679,8 +744,9 @@ class Store:
         """Deletes the queued placeholders (`soliton sbatch`) of the Slurm job
         a new run started in: the run takes their place, with the tags and
         note written on them while the job waited, and the board cards that
-        linked to them. With the job token, never a queued run that has a
-        key of its own (one that `soliton sbatch --id` continues)."""
+        linked to them. Never a queued run that ran before (one that
+        `soliton sbatch --id` continues): it holds what it logged. With the
+        job token, neither one that has a key of its own."""
         slurm = _slurm_of(system)
         jobs = {str(slurm[key]) for key in ("jobId", "arrayJobId") if slurm.get(key)}
         if not jobs:
@@ -693,6 +759,9 @@ class Store:
             if theirs.get("cluster") and slurm.get("cluster") and theirs["cluster"] != slurm["cluster"]:
                 continue
             if writer == "job" and session.get(RunKeyRow, queued.id) is not None:
+                continue
+            if queued.current_step > 0 or session.scalars(select(RunJobRow.seq).where(
+                    RunJobRow.run_id == queued.id).limit(1)).first() is not None:
                 continue
             changes.append(_change(queued, "deleted"))
             self._carry_notes(session, queued.id, run_id)
@@ -755,9 +824,7 @@ class Store:
             query = select(RunRow).order_by(RunRow.started_at.desc())
             if status is not None:
                 query = query.where(RunRow.status == status)
-            # Without network diagrams: the list is every run, so it would be
-            # mostly diagrams (run pages fetch theirs).
-            return self._runs_json(session, session.scalars(query).all(), diagram=False)
+            return self._runs_json(session, session.scalars(query).all(), brief=True)
 
     # Server settings -------------------------------------------------------
 
@@ -794,7 +861,8 @@ class Store:
             ).all()
             return {
                 "lines": [line for _, line in rows],
-                "total": rows[-1][0] + 1 if rows else 0,
+                # Lines of an earlier job count below zero (_set_output_aside).
+                "total": max(rows[-1][0] + 1, len(rows)) if rows else 0,
             }
 
     @staticmethod
@@ -802,7 +870,7 @@ class Store:
         last = session.scalar(
             select(func.max(RunOutputRow.number)).where(RunOutputRow.run_id == run_id)
         )
-        if last is not None and last >= OUTPUT_KEPT:
+        if last is not None:
             session.execute(delete(RunOutputRow).where(
                 RunOutputRow.run_id == run_id, RunOutputRow.number <= last - OUTPUT_KEPT
             ))
@@ -814,13 +882,23 @@ class Store:
                    RunHealthRow, RunThinRow, ImageRow, RunAgentNoteRow)
 
     def delete_run(self, run_id: str) -> Change:
-        with self._sessions.begin() as session:
+        with self._writing_points([run_id]), self._sessions.begin() as session:
             row = self._find(session, run_id)
             change = _change(row, "deleted")
             for table in self._RUN_TABLES:
                 session.execute(delete(table).where(table.run_id == run_id))
             session.delete(row)
             return change
+
+    @contextmanager
+    def _writing_points(self, run_ids: Sequence[str]) -> Iterator[None]:
+        """Around a transaction that deletes or rewrites metric points of
+        [run_ids]: whatever became of it, their curves are read again."""
+        try:
+            yield
+        finally:
+            for run_id in run_ids:
+                self._curves.changed(run_id)
 
     def delete_runs(self, run_ids: Sequence[str]) -> tuple[int, int, int, list[Change]]:
         """Deletes the runs that ended among [run_ids], all in one
@@ -829,7 +907,7 @@ class Store:
         Returns how many went, about how many bytes that freed, how many
         were skipped, and the changes."""
         wanted = list(dict.fromkeys(run_ids))
-        with self._sessions.begin() as session:
+        with self._writing_points(wanted), self._sessions.begin() as session:
             rows = [row for chunk in self._in_chunks(wanted)
                     for row in session.scalars(select(RunRow).where(RunRow.id.in_(chunk)))]
             ended = [row for row in rows if row.status in ("finished", "crashed")]
@@ -952,7 +1030,7 @@ class Store:
         and validation summary only its latest step. Returns the run, about
         how many bytes it freed, and the change. Raises RunNotEnded."""
         now = self._clock()
-        with self._sessions.begin() as session:
+        with self._writing_points([run_id]), self._sessions.begin() as session:
             row = self._find(session, run_id)
             if row.status not in ("finished", "crashed"):
                 raise RunNotEnded(run_id)
@@ -973,6 +1051,7 @@ class Store:
             else:
                 thin.at, thin.max_points = now, min(thin.max_points, max_points)
             session.flush()
+            self._curves.changed(run_id)  # For the answer below.
             after = self._run_sizes(session, run_id).get(run_id, {}).get("bytes", 0)
             return self._run_json(session, row), max(before - after, 0), _change(row, "updated")
 
@@ -1004,10 +1083,15 @@ class Store:
                 .where(LayerPointRow.run_id == run_id, LayerPointRow.layer == layer)
                 .order_by(LayerPointRow.step)
             ).all()
-            # Evenly spread: a layer has several values per step, no one curve.
-            stride = len(points) / max_points
-            kept = {points[min(int(i * stride), len(points) - 1)][0] for i in range(max_points)}
-            kept.add(points[-1][0])
+            # Each step has a value of several curves: a share of the points
+            # for each, chosen as for a metric.
+            curves: dict[str, list[tuple[int, float]]] = defaultdict(list)
+            for step, values in points:
+                for key, value in values.items():
+                    if value is not None:
+                        curves[key].append((step, decode_float(value)))
+            kept = {step for curve in curves.values()
+                    for step, _ in downsample(curve, max(max_points // len(curves), 2), lambda p: p[1])}
             session.execute(delete(LayerPointRow).where(
                 LayerPointRow.run_id == run_id, LayerPointRow.layer == layer,
                 LayerPointRow.step.not_in(kept)))
@@ -1075,6 +1159,23 @@ class Store:
                run_key: str | None = None) -> list[Change]:
         """Stores a batch of events. Returns what changed. [writer] and
         [run_key]: see put_run."""
+        first_steps: dict[str, int] = {}  # Per metric, the lowest step in [events].
+        for event in events:
+            for what in ("step", "epoch", "start"):
+                number = getattr(event, what, None) or 0
+                if number > self._largest - OUTPUT_KEPT:
+                    raise NumberTooLarge(f"{what} {number:,} is more than this server's database "
+                                         f"holds ({self._largest:,})")
+            if isinstance(event, MetricsEvent):
+                for name in event.values:
+                    first_steps[name] = min(event.step, first_steps.get(name, event.step))
+        try:
+            return self._ingest(run_id, events, writer, run_key)
+        finally:  # After the commit.
+            self._curves.changed(run_id, first_steps)
+
+    def _ingest(self, run_id: str, events: Sequence, writer: str,
+                run_key: str | None) -> list[Change]:
         now = self._clock()
         changes: list[Change] = []
         with self._sessions.begin() as session:
@@ -1086,7 +1187,7 @@ class Store:
             self._check_writer(session, row, writer, run_key, queue_refresh=refresh)
             layers = {layer.name: layer for layer in session.scalars(
                 select(LayerRow).where(LayerRow.run_id == run_id)
-            )}
+            )} if any(isinstance(event, LayersEvent) for event in events) else {}
             metric_rows: list[dict] = []
             layer_point_rows: list[dict] = []
             field_rows: list[dict] = []
@@ -1097,6 +1198,8 @@ class Store:
                 # Clamp to now: a clock running ahead mustn't keep a dead run alive.
                 time = min(event.time or now, now)
                 if isinstance(event, StatusEvent):
+                    if event.time is not None and _aware(time) < _aware(row.started_at):
+                        continue  # An earlier process's: another has taken the run over since.
                     if row.status != event.status or row.lost_contact:
                         row.status = event.status
                         row.status_message = event.message
@@ -1259,10 +1362,17 @@ class Store:
                     )
                 else:
                     continue
-                row.status = "crashed"
-                row.lost_contact = True
-                row.ended_at = row.last_seen_at
-                row.status_message = message
+                # Unless it sent something since it was read above.
+                marked = session.execute(
+                    update(RunRow)
+                    .where(RunRow.id == row.id, RunRow.status == "live",
+                           RunRow.last_seen_at == row.last_seen_at)
+                    .values(status="crashed", lost_contact=True, ended_at=row.last_seen_at,
+                            status_message=message)
+                    .execution_options(synchronize_session=False))
+                if marked.rowcount == 0:
+                    continue
+                session.refresh(row)
                 self._end_job(session, row, now)
                 changes.append(_change(row, "crashed"))
         return changes
@@ -1339,16 +1449,9 @@ class Store:
     def metrics(self, run_id: str, max_points: int) -> list[dict]:
         with self._sessions() as session:
             self._find(session, run_id)
-            result = session.execute(
-                select(MetricPointRow.name, MetricPointRow.step,
-                       MetricPointRow.value, MetricPointRow.code)
-                .where(MetricPointRow.run_id == run_id)
-                .order_by(MetricPointRow.name, MetricPointRow.step)
-            )
-            by_name: dict[str, list[tuple[int, float]]] = defaultdict(list)
-            for name, step, value, code in result:
-                by_name[name].append((step, from_columns(value, code)))
-        return [_series(name, points, max_points) for name, points in by_name.items()]
+            names = self._curves.names(session, run_id)
+            curves = self._curves.series(session, run_id, names)
+        return [_series(name, curves[name], max_points) for name in names if len(curves[name])]
 
     def metric_points(self, run_id: str, name: str, after: int, limit: int) -> dict:
         """Every value of one metric, not downsampled: up to [limit] points
@@ -1412,17 +1515,20 @@ class Store:
                 .where(LayerRow.run_id == run_id)
                 .order_by(LayerRow.position, LayerRow.name)
             ).all()
-            history: dict[str, dict[str, list[tuple[int, float]]]] = defaultdict(
-                lambda: defaultdict(list)
-            )
-            for layer, step, values in session.execute(
-                select(LayerPointRow.layer, LayerPointRow.step, LayerPointRow.values)
+            points = session.execute(
+                select(LayerPointRow.layer, LayerPointRow.step, cast(LayerPointRow.values, Text))
                 .where(LayerPointRow.run_id == run_id)
                 .order_by(LayerPointRow.layer, LayerPointRow.step)
-            ):
-                for key, value in values.items():
-                    if value is not None:
-                        history[layer][key].append((step, decode_float(value)))
+            ).all()
+        history: dict[str, dict[str, Series]] = defaultdict(lambda: defaultdict(Series.empty))
+        # As one JSON text: decoding each point's own takes twice as long.
+        decoded = json.loads(f"[{','.join(values for _, _, values in points)}]")
+        for (layer, step, _), values in zip(points, decoded):
+            curves = history[layer]
+            for key, value in values.items():
+                if value is not None:
+                    curves[key].steps.append(step)
+                    curves[key].values.append(decode_float(value))
         result = []
         for row in layer_rows:
             series = history[row.name]
@@ -1537,28 +1643,17 @@ class Store:
     def latest_metrics(self, names: Sequence[str]) -> dict:
         """For every run that logged them: each metric's latest value (by
         step) and its lowest finite value. For sweeps across runs."""
-        result: dict[str, dict] = defaultdict(dict)
         with self._sessions() as session:
-            rows = session.execute(
-                select(MetricPointRow.run_id, MetricPointRow.name, MetricPointRow.step,
-                       MetricPointRow.value, MetricPointRow.code)
-                .where(MetricPointRow.name.in_(list(names)))
-                .order_by(MetricPointRow.run_id, MetricPointRow.name, MetricPointRow.step)
-            )
-            for run_id, name, _step, value, code in rows:
-                number = from_columns(value, code)
-                entry = result[run_id].setdefault(name, {"latest": number, "min": None})
-                entry["latest"] = number
-                if number == number and abs(number) != float("inf"):
-                    entry["min"] = number if entry["min"] is None else min(entry["min"], number)
-        return {
-            run_id: {
-                name: {"latest": encode_float(e["latest"]),
-                       "min": None if e["min"] is None else encode_float(e["min"])}
-                for name, e in metrics.items()
-            }
-            for run_id, metrics in result.items()
-        }
+            runs = session.execute(select(RunRow.id, RunRow.status)).all()
+            digests = self._curves.digests(
+                session, [(run_id, name) for run_id, _ in runs for name in names],
+                live={run_id for run_id, status in runs if status == "live"})
+        result: dict[str, dict] = defaultdict(dict)
+        for (run_id, name), digest in digests.items():
+            result[run_id][name] = {
+                "latest": encode_float(digest.latest),
+                "min": None if digest.min is None else encode_float(digest.min)}
+        return dict(result)
 
     def field_snapshot(self, run_id: str, name: str, step: int | None) -> dict:
         """One snapshot; the latest one if [step] is None."""
@@ -1607,76 +1702,44 @@ class Store:
                 found[row.run_id].append(row)
         return found
 
-    @classmethod
-    def _curves(cls, session: Session, wanted: dict[str, str]) -> dict[str, list[float]]:
-        """For each run id, the values of the metric [wanted] names for it,
-        in step order (one query per metric name, not per run)."""
-        by_name: dict[str, list[str]] = defaultdict(list)
-        for run_id, name in wanted.items():
-            by_name[name].append(run_id)
-        found: dict[str, list[float]] = defaultdict(list)
-        for name, ids in by_name.items():
-            for chunk in cls._in_chunks(ids):
-                rows = session.execute(
-                    select(MetricPointRow.run_id, MetricPointRow.value, MetricPointRow.code)
-                    .where(MetricPointRow.run_id.in_(chunk), MetricPointRow.name == name)
-                    .order_by(MetricPointRow.run_id, MetricPointRow.step))
-                for run_id, value, code in rows:
-                    found[run_id].append(from_columns(value, code))
-        return found
+    def _run_json(self, session: Session, row: RunRow) -> dict:
+        """A run as the app shows it on its own page."""
+        return self._runs_json(session, [row])[0]
 
-    @classmethod
-    def _latest_values(cls, session: Session, name: str, ids: Sequence[str]) -> dict[str, float]:
-        """Each run's latest value of a metric (at its highest step)."""
-        found = {}
-        for chunk in cls._in_chunks(ids):
-            last = (select(MetricPointRow.run_id, func.max(MetricPointRow.step).label("step"))
-                    .where(MetricPointRow.run_id.in_(chunk), MetricPointRow.name == name)
-                    .group_by(MetricPointRow.run_id).subquery())
-            rows = session.execute(
-                select(MetricPointRow.run_id, MetricPointRow.value, MetricPointRow.code)
-                .join(last, (MetricPointRow.run_id == last.c.run_id)
-                      & (MetricPointRow.step == last.c.step))
-                .where(MetricPointRow.name == name))
-            for run_id, value, code in rows:
-                found[run_id] = from_columns(value, code)
-        return found
-
-    @classmethod
-    def _run_json(cls, session: Session, row: RunRow, *, diagram: bool = True) -> dict:
-        """A run as the app shows it; [diagram] False leaves out the network
-        diagram (`architecture.flow`, the largest part, which only the run's
-        own page draws)."""
-        return cls._runs_json(session, [row], diagram=diagram)[0]
-
-    @classmethod
-    def _runs_json(cls, session: Session, rows: Sequence[RunRow], *,
-                   diagram: bool = True) -> list[dict]:
-        """[rows] as the app shows them, with a fixed number of queries
-        however many runs there are (the runs list has hundreds)."""
+    def _runs_json(self, session: Session, rows: Sequence[RunRow], *,
+                   brief: bool = False) -> list[dict]:
+        """[rows] as the app shows them, with few queries however many runs
+        there are (the runs list has hundreds). [brief]: each model as
+        [_brief_model] has it, for the list."""
         ids = [row.id for row in rows]
-        notes = cls._by_id(session, RunNotesRow, ids)
-        systems = cls._by_id(session, RunSystemRow, ids)
-        resumes = cls._by_id(session, RunResumeRow, ids)
-        stops = cls._by_id(session, RunStopRow, ids)
-        thins = cls._by_id(session, RunThinRow, ids)
-        simulations = cls._by_id(session, RunSimulationRow, ids)
-        jobs = cls._rows_by_run(session, RunJobRow, ids, RunJobRow.seq)
-        healths = cls._rows_by_run(session, RunHealthRow, ids,
+        notes = self._by_id(session, RunNotesRow, ids)
+        systems = self._by_id(session, RunSystemRow, ids)
+        resumes = self._by_id(session, RunResumeRow, ids)
+        stops = self._by_id(session, RunStopRow, ids)
+        thins = self._by_id(session, RunThinRow, ids)
+        simulations = self._by_id(session, RunSimulationRow, ids)
+        jobs = self._rows_by_run(session, RunJobRow, ids, RunJobRow.seq)
+        healths = self._rows_by_run(session, RunHealthRow, ids,
                                    RunHealthRow.at.desc(), RunHealthRow.step.desc())
-        agent_notes = cls._rows_by_run(session, RunAgentNoteRow, ids, RunAgentNoteRow.seq)
+        agent_notes = self._rows_by_run(session, RunAgentNoteRow, ids, RunAgentNoteRow.seq)
         datasets: dict[str, list[str]] = defaultdict(list)
-        for chunk in cls._in_chunks(ids):
+        for chunk in self._in_chunks(ids):
             for run_id, dataset_id in session.execute(
                     select(DatasetUseRow.run_id, DatasetUseRow.dataset_id)
                     .where(DatasetUseRow.run_id.in_(chunk))
                     .order_by(DatasetUseRow.run_id, DatasetUseRow.dataset_id)):
                 datasets[run_id].append(dataset_id)
-        losses = cls._curves(session, {run_id: TRAIN_LOSS for run_id in ids})
-        monitors = cls._curves(session, {
-            run_id: sim.info["monitor"] for run_id, sim in simulations.items()
-            if sim.info.get("monitor")})
-        sim_times = cls._latest_values(session, SIM_TIME, list(simulations))
+        monitors = {run_id: sim.info["monitor"] for run_id, sim in simulations.items()
+                    if sim.info.get("monitor")}
+        curves = self._curves.digests(
+            session,
+            [*((run_id, TRAIN_LOSS) for run_id in ids), *monitors.items(),
+             *((run_id, SIM_TIME) for run_id in simulations)],
+            live={row.id for row in rows if row.status == "live"})
+
+        def preview(run_id: str, name: str | None) -> list:
+            digest = None if name is None else curves.get((run_id, name))
+            return [] if digest is None else [encode_float(v) for v in digest.preview]
 
         def simulation_json(run_id: str) -> dict | None:
             """A simulation's settings, with its latest simulated time and a
@@ -1685,21 +1748,15 @@ class Store:
             if sim is None:
                 return None
             resume = resumes.get(run_id)
-            time = sim_times.get(run_id)
-            preview = downsample(monitors.get(run_id, []), LOSS_PREVIEW_POINTS, lambda v: v)
+            time = curves.get((run_id, SIM_TIME))
             return {
                 **sim.info,
-                "time": None if time is None else encode_float(time),
+                "time": None if time is None else encode_float(time.latest),
                 # Its simulated time when its latest process took over, for its pace.
                 **({"resumedAtTime": resume.sim_time}
                    if resume is not None and resume.sim_time is not None else {}),
-                "preview": [encode_float(v) for v in preview],
+                "preview": preview(run_id, monitors.get(run_id)),
             }
-
-        def architecture(row: RunRow):
-            if diagram or not isinstance(row.architecture, dict):
-                return row.architecture
-            return {k: v for k, v in row.architecture.items() if k not in ("flow", "input")}
 
         result = []
         for row in rows:
@@ -1708,7 +1765,6 @@ class Store:
             resume = resumes.get(row.id)
             stop = stops.get(row.id)
             thin = thins.get(row.id)
-            preview = downsample(losses.get(row.id, []), LOSS_PREVIEW_POINTS, lambda v: v)
             result.append({
                 "id": row.id,
                 "name": row.name,
@@ -1724,8 +1780,8 @@ class Store:
                 "currentEpoch": row.current_epoch,
                 "totalEpochs": row.total_epochs,
                 "hyperparameters": row.hyperparameters,
-                "architecture": architecture(row),
-                "lossPreview": [encode_float(v) for v in preview],
+                "architecture": _brief_model(row.architecture) if brief else row.architecture,
+                "lossPreview": preview(row.id, TRAIN_LOSS),
                 "statusMessage": row.status_message,
                 # Asked from the app to stop (until it ends).
                 "stopRequestedAt": iso(stop.requested_at) if stop else None,

@@ -33,7 +33,7 @@ class _SuggestionSheetState extends ConsumerState<SuggestionSheet> {
 
   Future<void> _answer({required bool accept}) async {
     final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
+    final sheet = ModalRoute.of(context);
     setState(() => _busy = true);
     try {
       await ref.read(agentActionsProvider).answer(widget.suggestion.placed, accept: accept);
@@ -50,7 +50,8 @@ class _SuggestionSheetState extends ConsumerState<SuggestionSheet> {
         );
       return;
     }
-    navigator.pop();
+    // Closed by hand meanwhile: what is on top now is the page below.
+    if (sheet?.isCurrent ?? false) sheet!.navigator!.pop();
     if (accept) {
       messenger
         ..hideCurrentSnackBar()

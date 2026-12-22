@@ -1,0 +1,246 @@
+"""Metric curves kept in memory between requests.
+
+The runs list draws every run's loss, and sweeps and the overview compare
+every run's best value. Read from the database each time, that is every
+point of every run, every few seconds, though only live runs have anything
+new. So what those need of a curve ([Digest]) is kept once worked out, and
+the curves of live runs and open run pages are kept whole ([Series], up to
+a limit), so that only the points added since are read.
+
+Every write goes through this process (the server runs one worker). After
+each commit, the Store says what it wrote ([SeriesCache.changed]); anything
+read before that is then read again.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+from array import array
+from collections import OrderedDict, defaultdict
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from itertools import groupby
+from typing import NamedTuple, Optional
+
+from sqlalchemy import and_, or_, select, text
+from sqlalchemy.orm import Session
+
+from .db import MetricPointRow
+from .floats import from_columns, sample_indices
+
+PREVIEW_POINTS = 60
+KEPT_POINTS = 4_000_000  # In whole curves, 16 bytes each: 64 MB.
+_RUNS_PER_QUERY = 25  # Whole curves read at once.
+_CURVES_PER_QUERY = 50  # Curves whose new points are read at once.
+
+Key = tuple[str, str]  # (run id, metric name)
+
+_points = MetricPointRow.__table__.c
+
+# Each name once, by jumping from one to the next in the primary key's index:
+# DISTINCT would read every point.
+_NAMES = text("""
+WITH RECURSIVE names(name) AS (
+  SELECT min(name) FROM metric_points WHERE run_id = :run_id
+  UNION ALL
+  SELECT (SELECT min(p.name) FROM metric_points p WHERE p.run_id = :run_id AND p.name > names.name)
+  FROM names WHERE names.name IS NOT NULL
+)
+SELECT name FROM names WHERE name IS NOT NULL
+""")
+
+
+class Digest(NamedTuple):
+    """What lists need to know of a curve."""
+
+    latest: float  # At its last step.
+    min: Optional[float]  # Its lowest finite value.
+    preview: tuple[float, ...]  # At most PREVIEW_POINTS values, keeping its shape.
+
+
+class Series:
+    """Every value of one metric of one run, in step order. Not changed any
+    more once it is in the cache, so threads can share it."""
+
+    __slots__ = ("steps", "values")
+
+    def __init__(self, steps: array, values: array) -> None:
+        self.steps, self.values = steps, values
+
+    @classmethod
+    def of(cls, rows: Sequence[tuple]) -> Series:
+        """From (step, value, code) rows (see floats.py)."""
+        if not rows:
+            return cls.empty()
+        steps, values, codes = zip(*rows)
+        if any(codes) or None in values:
+            values = [from_columns(value, code) for value, code in zip(values, codes)]
+        return cls(array("q", steps), array("d", values))
+
+    @classmethod
+    def empty(cls) -> Series:
+        return cls(array("q"), array("d"))
+
+    def __len__(self) -> int:
+        return len(self.steps)
+
+    def followed_by(self, more: Series) -> Series:
+        return Series(self.steps + more.steps, self.values + more.values) if len(more) else self
+
+    def finite(self) -> Sequence[float]:
+        # A sum is finite only if every value is (or it overflows, which the
+        # slower way handles too).
+        if math.isfinite(sum(self.values)):
+            return self.values
+        return [value for value in self.values if math.isfinite(value)]
+
+    def digest(self) -> Optional[Digest]:
+        """None without any points."""
+        if not self.values:
+            return None
+        return Digest(
+            latest=self.values[-1],
+            min=min(self.finite(), default=None),
+            preview=tuple(self.values[i] for i in sample_indices(self.values, PREVIEW_POINTS)),
+        )
+
+
+class SeriesCache:
+    """Curves and their digests, each good until its run logs more of it.
+
+    A reader notes a curve's version before it reads the database, and what
+    it read is kept only if no write was announced meanwhile."""
+
+    def __init__(self, kept_points: int = KEPT_POINTS) -> None:
+        self._kept_points = kept_points
+        self._lock = threading.Lock()
+        self._writes = 0
+        # run id -> metric name -> its last write; None: the run's last write
+        # that may have touched any of its metrics.
+        self._versions: dict[str, dict[Optional[str], int]] = {}
+        self._digests: dict[str, dict[str, tuple[int, Optional[Digest]]]] = {}
+        # Whole curves, the least recently used first.
+        self._series: OrderedDict[Key, tuple[int, Series]] = OrderedDict()
+        self._points = 0
+
+    def changed(self, run_id: str, first_steps: Optional[Mapping[str, int]] = None) -> None:
+        """Call after committing points of [run_id]: the lowest step written
+        per metric, or None when anything may have changed or gone."""
+        with self._lock:
+            self._writes += 1
+            versions = self._versions.setdefault(run_id, {})
+            if first_steps is None:
+                versions.clear()
+                versions[None] = self._writes
+                self._digests.pop(run_id, None)
+                for key in [key for key in self._series if key[0] == run_id]:
+                    self._forget(key)
+                return
+            for name, step in first_steps.items():
+                versions[name] = self._writes
+                kept = self._series.get((run_id, name))
+                # Written over (a run continued from a checkpoint, a batch
+                # sent again): read it all again, not just what follows.
+                if kept is not None and step <= kept[1].steps[-1]:
+                    self._forget((run_id, name))
+
+    def names(self, session: Session, run_id: str) -> list[str]:
+        """The metrics [run_id] logged, in order."""
+        return list(session.execute(_NAMES, {"run_id": run_id}).scalars())
+
+    def series(self, session: Session, run_id: str, names: Iterable[str]) -> dict[str, Series]:
+        """Whole curves of one run, which are kept for the next time."""
+        return {name: series for (_, name), _, series
+                in self._load(session, [(run_id, name) for name in names], keep={run_id})}
+
+    def digests(self, session: Session, wanted: Iterable[Key],
+                live: Collection[str] = ()) -> dict[Key, Digest]:
+        """The digests of the curves [wanted]; those without points are left
+        out. The curves of [live] runs are kept whole: they will grow."""
+        found: dict[Key, Digest] = {}
+        missing = []
+        with self._lock:
+            for key in dict.fromkeys(wanted):
+                run_id, name = key
+                version, digest = self._digests.get(run_id, {}).get(name, (None, None))
+                if version != self._version(key):
+                    missing.append(key)
+                elif digest is not None:
+                    found[key] = digest
+        for key, version, series in self._load(session, missing, keep=live):
+            digest = series.digest()
+            if digest is not None:
+                found[key] = digest
+            with self._lock:
+                if self._version(key) == version:
+                    self._digests.setdefault(key[0], {})[key[1]] = (version, digest)
+        return found
+
+    def _version(self, key: Key) -> int:
+        versions = self._versions.get(key[0])
+        if versions is None:
+            return 0
+        return max(versions.get(key[1], 0), versions.get(None, 0))
+
+    def _load(self, session: Session, keys: Iterable[Key],
+              keep: Collection[str]) -> Iterator[tuple[Key, int, Series]]:
+        """Each curve with the version it was read at, one after the other,
+        so a list of a thousand runs doesn't hold all their points at once."""
+        ready, grown = [], []
+        whole: dict[str, list[tuple[str, int]]] = defaultdict(list)
+        with self._lock:
+            for key in keys:
+                version = self._version(key)
+                kept = self._series.get(key)
+                if kept is None:
+                    whole[key[1]].append((key[0], version))
+                    continue
+                self._series.move_to_end(key)
+                (ready if kept[0] == version else grown).append((key, version, kept[1]))
+        yield from ready
+        for start in range(0, len(grown), _CURVES_PER_QUERY):
+            chunk = grown[start:start + _CURVES_PER_QUERY]
+            rows = session.execute(
+                select(_points.run_id, _points.name, _points.step, _points.value, _points.code)
+                .where(or_(*(and_(_points.run_id == run_id, _points.name == name,
+                                  _points.step > series.steps[-1])
+                             for (run_id, name), _, series in chunk)))
+                .order_by(_points.run_id, _points.name, _points.step)).all()
+            added = {key: Series.of([row[2:] for row in group])
+                     for key, group in groupby(rows, key=lambda row: (row[0], row[1]))}
+            for key, version, series in chunk:
+                if key in added:
+                    series = series.followed_by(added[key])
+                self._keep(key, version, series)
+                yield key, version, series
+        for name, runs in whole.items():
+            for start in range(0, len(runs), _RUNS_PER_QUERY):
+                chunk = runs[start:start + _RUNS_PER_QUERY]
+                rows = session.execute(
+                    select(_points.run_id, _points.step, _points.value, _points.code)
+                    .where(_points.run_id.in_([run_id for run_id, _ in chunk]), _points.name == name)
+                    .order_by(_points.run_id, _points.step)).all()
+                by_run = {run_id: Series.of([row[1:] for row in group])
+                          for run_id, group in groupby(rows, key=lambda row: row[0])}
+                for run_id, version in chunk:
+                    series = by_run.get(run_id) or Series.empty()
+                    if run_id in keep:
+                        self._keep((run_id, name), version, series)
+                    yield (run_id, name), version, series
+
+    def _keep(self, key: Key, version: int, series: Series) -> None:
+        if not len(series) or len(series) > self._kept_points:
+            return
+        with self._lock:
+            if self._version(key) != version:
+                return
+            self._forget(key)
+            self._series[key] = (version, series)
+            self._points += len(series)
+            while self._points > self._kept_points:
+                self._forget(next(iter(self._series)))
+
+    def _forget(self, key: Key) -> None:
+        kept = self._series.pop(key, None)
+        if kept is not None:
+            self._points -= len(kept[1])

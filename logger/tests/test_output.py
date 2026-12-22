@@ -104,3 +104,65 @@ def test_it_can_be_turned_off(tmp_path, monkeypatch):
     print("kept")
     sim.finish()
     assert output_lines(sim) == ["kept"]
+
+
+def test_a_continued_run_numbers_on_from_the_last_jobs_output(tmp_path):
+    first = offline(tmp_path, id="long")
+    print("one")
+    print("two")
+    first._output.flush()
+    print("three")
+    first.finish()
+    second = offline(tmp_path, id="long")
+    second.log({"loss": 1.0}, step=0)
+    print("four")
+    second.finish()
+    third = offline(tmp_path, id="long")
+    print("five")
+    third.finish()
+    assert output_lines(third) == ["one", "two", "three", "four", "five"]
+
+
+def test_the_last_output_is_found_from_the_end(tmp_path):
+    from soliton._upload import RunFiles
+
+    files = RunFiles(tmp_path / "r")
+    assert files.next_output_line() == 0, "no file yet"
+    files.append({"type": "run", "id": "r"})
+    assert files.next_output_line() == 0
+    files.append({"type": "output", "start": 0, "lines": ["a"] * 7})
+    files.append({"type": "output", "start": 7, "lines": ["b"] * 3})
+    # Around where one block read ends and the next starts (1 MB each).
+    for extra in (0, 999_960, 1_000_000, 2_500_000):
+        files.append({"type": "field", "prediction": "A" * extra})
+        assert files.next_output_line() == 10
+    files.close()
+    with open(files.events, "ab") as file:
+        file.write(b'{"type":"output","start":10,"li')  # Killed while it wrote.
+    assert files.next_output_line() == 10
+
+
+def test_text_that_is_not_unicode_is_kept_as_far_as_it_goes(tmp_path):
+    name = b"caf\xe9.csv".decode("utf-8", "surrogateescape")  # As os.listdir() gives it.
+    run = offline(tmp_path, config={"data": name})
+    run.log({name: 1.0}, step=0)
+    run._output.add([f"reading {name}"])
+    run.finish()
+    kept = records(run)
+    assert kept[0]["hyperparameters"] == {"data": "caf?.csv"}
+    assert kept[1]["values"] == {"caf?.csv": 1.0}
+    assert output_lines(run) == ["reading caf?.csv"]
+
+
+def test_an_error_over_the_last_lines_does_not_stop_the_script(tmp_path):
+    before = sys.stdout, sys.stderr
+    run = offline(tmp_path)
+    print("last words")
+
+    def fail(start, lines):
+        raise RuntimeError("odd")
+
+    run._output._on_lines = fail
+    run.finish()
+    assert (sys.stdout, sys.stderr) == before
+    assert records(run)[-1]["type"] == "status"

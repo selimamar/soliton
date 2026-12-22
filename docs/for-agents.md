@@ -69,6 +69,7 @@ and NaN or infinity (shown as such).
 |---|---|
 | `run.finish()`, or the `with` block or script ends normally | Finished |
 | An exception | Crashed, with the error and the traceback |
+| `sys.exit(1)` (or any error code or message) inside the `with` block | Crashed, with the code or message; without `with`, the logger can't tell and it counts as finished |
 | A simulation logs NaN or infinity | Crashed: "Diverged at t = ...: energy is NaN", marked on its charts |
 | A training loss turns NaN or infinite | Still live, with a warning and an alert; with `stop_on_divergence=True`, crashed: "Diverged: train/loss is NaN at step N" (the script gets `soliton.Diverged`) |
 | SIGTERM (Slurm time limit, `scancel`) | Crashed: "Stopped by its Slurm time limit" (or "by SIGTERM"). In a job script Python must get the signal: `exec python ...` and `#SBATCH --signal=B:TERM@60` |
@@ -83,8 +84,9 @@ The logger reads `SOLITON_SERVER` and `SOLITON_TOKEN` from the environment.
 The user sets them; never write the token into code, scripts, configs or
 logs. Without them the logger works offline: everything is saved under
 `SOLITON_DIR` (default `./soliton-runs`), and `soliton sync` uploads it
-later (it sends only what the server doesn't have, so running it twice is
-harmless).
+later (it sends only what it hasn't sent before, so running it twice is
+harmless; `--all` sends everything again, for a server restored from a
+backup).
 
 If a machine has no `~/.soliton_env` yet, set it up with the user: run
 `python3 -m soliton setup --server <address>` in a terminal the user can type
@@ -120,8 +122,9 @@ job token, a run that exists changes only with its **run key**, which the
 logger keeps in `$SOLITON_DIR/<run id>/key`: a job continuing a run
 (`init(id=...)`) finds it when it uses the same `SOLITON_DIR` (keep it the
 same across jobs, e.g. `$SCRATCH/soliton-runs`); otherwise set
-`SOLITON_RUN_KEY` to that file's contents. Never pass the token on the
-command line (`soliton --token` shows it in `ps`): use the environment.
+`SOLITON_RUN_KEY` to that file's contents (`soliton sbatch --id` and
+`soliton queue` use it too). Never pass the token on the command line
+(`soliton --token` shows it in `ps`): use the environment.
 
 | Variable | Default | |
 |---|---|---|

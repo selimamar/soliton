@@ -1,10 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/providers.dart';
+
 /// The items picked in a list, in the order they were picked; null when the
-/// list isn't in picking mode.
+/// list isn't in picking mode. Ends when the app shows another server: its
+/// list has other items.
 class Selection extends Notifier<List<String>?> {
   @override
-  List<String>? build() => null;
+  List<String>? build() {
+    ref.watch(serversProvider.select((s) => s.currentId));
+    return null;
+  }
 
   /// Starts picking, with [first] already picked (a long press on it).
   void start([String? first]) => state = [?first];

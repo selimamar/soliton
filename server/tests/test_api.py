@@ -114,9 +114,11 @@ def test_a_run_reads_back_in_the_apps_format(client, clock):
     assert run["currentStep"] == 99
     assert run["currentEpoch"] == 9
     assert list(run["hyperparameters"].items()) == list(HYPERPARAMETERS.items())
-    # The list leaves out the network diagram; the run's own page has it.
+    # The list has the model's class and parameters; the run's own page its
+    # layers and network diagram.
     assert run["architecture"] == {
-        k: v for k, v in ARCHITECTURE.items() if k not in ("flow", "input")}
+        **{k: v for k, v in ARCHITECTURE.items() if k not in ("flow", "input", "children")},
+        "children": [{"name": "", "type": "", "ownParameters": 91, "children": []}]}
     assert client.get(f"/api/runs/{run['id']}").json()["architecture"] == ARCHITECTURE
     assert 0 < len(run["lossPreview"]) <= 60
     assert run["lossPreview"][0] == pytest.approx(2.0)
@@ -1695,7 +1697,7 @@ def _some_runs(client, first: int, last: int):
              run_id=f"sim-{i}")
 
 
-def test_the_runs_list_is_each_run_without_its_diagram(client):
+def test_the_runs_list_is_each_run_without_its_layers(client):
     _some_runs(client, 0, 3)
     listed = client.get("/api/runs").json()
     assert len(listed) == 6
@@ -1707,9 +1709,84 @@ def test_the_runs_list_is_each_run_without_its_diagram(client):
     for run in listed:
         alone = client.get(f"/api/runs/{run['id']}").json()
         assert alone["architecture"]["flow"], "a run's own page has its diagram"
-        alone["architecture"] = {k: v for k, v in alone["architecture"].items()
-                                 if k not in ("flow", "input")}
+        assert _parameters(alone["architecture"]) == _parameters(run["architecture"]) == 91
+        assert run.pop("architecture")["type"] == alone.pop("architecture")["type"]
         assert run == alone
+
+
+def _parameters(node: dict) -> int:
+    return node.get("ownParameters", 0) + sum(map(_parameters, node.get("children", [])))
+
+
+def test_a_model_without_layers_is_listed_as_it_is(client):
+    for tree in ({"name": "m", "type": "Model", "ownParameters": 7, "children": []},
+                 {"name": "m", "type": "Model", "ownParameters": 7}):
+        create_run(client, architecture=tree)
+        [run] = client.get("/api/runs").json()
+        assert run["architecture"] == tree
+
+
+def _agree(client, run_id="tiny-1", name="train/loss"):
+    """The list, the comparison and the run's own page against its points."""
+    points = client.get(f"/api/runs/{run_id}/metrics/points", params={"name": name}).json()
+    values = points["values"]
+    [curve] = [m for m in client.get(f"/api/runs/{run_id}/metrics").json() if m["name"] == name]
+    assert [p["step"] for p in curve["points"]] == points["steps"]
+    assert [p["value"] for p in curve["points"]] == values
+    [run] = [r for r in client.get("/api/runs").json() if r["id"] == run_id]
+    assert run["lossPreview"] == values == client.get(f"/api/runs/{run_id}").json()["lossPreview"]
+    best = client.get("/api/metrics/latest", params={"names": name}).json()[run_id][name]
+    finite = [v for v in values if not isinstance(v, str)]
+    assert best == {"latest": values[-1], "min": min(finite, default=None)}
+
+
+def test_kept_curves_follow_every_kind_of_write(client):
+    """Curves stay in memory between requests; whatever changes them shows."""
+    create_run(client)
+    send(client, [metrics(s, train__loss=2.0 - s / 100) for s in range(10)])
+    _agree(client)
+    send(client, [metrics(s, train__loss=1.0 - s / 100) for s in range(10, 15)])  # More of it.
+    _agree(client)
+    send(client, [metrics(s, train__loss=5.0 + s) for s in (3, 14, 15)])  # Written over.
+    _agree(client)
+    send(client, [metrics(2, train__loss="NaN"), metrics(16, train__loss="Infinity")])
+    _agree(client)
+    send(client, [metrics(17, val__loss=0.5)])  # Another metric, never asked for before.
+    assert {m["name"] for m in client.get("/api/runs/tiny-1/metrics").json()} == {
+        "train/loss", "val/loss"}
+    assert client.get("/api/metrics/latest", params={"names": "val/loss"}).json() == {
+        "tiny-1": {"val/loss": {"latest": 0.5, "min": 0.5}}}
+    # Gone, and made again under the same id.
+    assert client.delete("/api/runs/tiny-1").status_code == 204
+    assert client.get("/api/metrics/latest", params={"names": "train/loss"}).json() == {}
+    create_run(client)
+    [run] = client.get("/api/runs").json()
+    assert run["lossPreview"] == []
+    send(client, [metrics(0, train__loss=9.0)])
+    _agree(client)
+
+
+def test_a_kept_curve_follows_thinning(client):
+    create_run(client)
+    send(client, [metrics(s, train__loss=float(s % 7)) for s in range(1200)])
+    before = client.get("/api/runs/tiny-1/metrics", params={"maxPoints": 5000}).json()
+    assert len(before[0]["points"]) == 1200
+    send(client, [{"type": "status", "status": "finished"}])
+    thinned = client.post("/api/runs/tiny-1/thin").json()["run"]
+    after = client.get("/api/runs/tiny-1/metrics", params={"maxPoints": 5000}).json()
+    assert len(after[0]["points"]) == thinned["thinnedTo"] < 1200
+    assert client.get("/api/runs/tiny-1").json()["lossPreview"] == thinned["lossPreview"]
+
+
+def test_the_runs_list_costs_the_same_queries_for_more_live_runs(app, client):
+    def cost(runs: int) -> int:
+        client.get("/api/runs")
+        for i in range(runs):
+            send(client, [metrics(100, train__loss=0.1)], run_id=f"run-{i}")
+        return _queries(app, lambda: client.get("/api/runs"))
+
+    _some_runs(client, 0, 8)
+    assert cost(8) == cost(2), "the points added since are read together"
 
 
 def test_the_runs_list_costs_the_same_queries_for_more_runs(app, client):
@@ -1727,3 +1804,274 @@ def test_large_answers_come_compressed(client):
     assert len(reply.json()) == 6
     plain = client.get("/api/runs", headers={"Accept-Encoding": "identity"})
     assert "content-encoding" not in plain.headers
+
+
+# Batches a logger may send --------------------------------------------------
+
+def test_the_same_point_twice_in_one_batch_counts_once(client):
+    """E.g. a script that logs a metric twice at one step: the last counts."""
+    create_run(client, datasets=["ns2d", "ns2d"])
+    send(client, [metrics(1, train__loss=3.0), metrics(1, train__loss=2.0),
+                  output(0, "first"), output(0, "second"),
+                  health("nan", 1, "NaN"), health("nan", 1, "NaN again")])
+    points = client.get("/api/runs/tiny-1/metrics/points", params={"name": "train/loss"}).json()
+    assert (points["steps"], points["values"]) == ([1], [2.0])
+    assert client.get("/api/runs/tiny-1/output").json()["lines"] == ["second"]
+
+
+def test_nul_characters_are_left_out(client):
+    """A script may print them, e.g. a binary file; PostgreSQL's text can't
+    hold them, and the logger would send the batch again for ever."""
+    create_run(client, hyperparameters={"no\0te": "a\0b"}, notes="x\0y", tags=["t\0ag"])
+    send(client, [output(0, "bin\0ary"), metrics(1, **{"lo\0ss": 1.0}), health(message="N\0aN"),
+                  {"type": "status", "status": "crashed", "message": "bo\0om"}])
+    run = client.get("/api/runs/tiny-1").json()
+    assert run["hyperparameters"] == {"note": "ab"}
+    assert (run["notes"], run["tags"], run["statusMessage"]) == ("xy", ["tag"], "boom")
+    assert client.get("/api/runs/tiny-1/output").json()["lines"] == ["binary"]
+    assert [m["name"] for m in client.get("/api/runs/tiny-1/metrics").json()] == ["loss"]
+    assert client.put("/api/board/c1", json={"title": "ca\0rd"}).json()["title"] == "card"
+
+
+def test_a_number_the_database_cant_hold_is_refused_for_good(app, client):
+    """422, not a 500 that a logger would answer by sending it for ever."""
+    create_run(client, totalSteps=2**80)
+    largest = app.state.store._largest
+    ok = largest - 10_000_000
+    send(client, [metrics(ok, train__loss=1.0)])
+    for event in (metrics(largest + 1, train__loss=1.0), metrics(2**70, train__loss=1.0),
+                  output(largest, "line"), metrics(1, epoch=2**70, train__loss=1.0)):
+        reply = client.post("/api/runs/tiny-1/events", json={"events": [event]})
+        assert reply.status_code == 422, event
+    assert client.get("/api/runs/tiny-1").json()["currentStep"] == ok
+
+
+# Runs that several processes write to ----------------------------------------
+
+def test_a_continued_run_keeps_the_output_of_its_earlier_jobs(client, clock):
+    """A process in another folder counts its lines from 0 again."""
+    create_run(client)
+    send(client, [output(0, "job 1, a", "job 1, b"), {"type": "status", "status": "crashed"}])
+    clock.advance(minutes=30)
+    create_run(client, startedAt="2026-11-12T09:30:00Z")
+    send(client, [output(0, "job 2, a")])
+    got = client.get("/api/runs/tiny-1/output").json()
+    assert got == {"lines": ["job 1, a", "job 1, b", "job 2, a"], "total": 3}
+    clock.advance(minutes=30)
+    send(client, [{"type": "status", "status": "finished"}])
+    clock.advance(minutes=30)
+    create_run(client, startedAt="2026-11-12T10:30:00Z")  # And one that counts on.
+    send(client, [output(1, "job 3, a")])
+    got = client.get("/api/runs/tiny-1/output").json()
+    assert got["lines"] == ["job 1, a", "job 1, b", "job 2, a", "job 3, a"]
+
+
+def test_a_continued_runs_output_stays_within_the_limit(client, clock):
+    from soliton_server.store import OUTPUT_KEPT
+
+    create_run(client)
+    for start in range(0, OUTPUT_KEPT, 500):
+        send(client, [output(start, *[f"1:{i}" for i in range(start, start + 500)])])
+    send(client, [{"type": "status", "status": "crashed"}])
+    clock.advance(minutes=30)
+    create_run(client, startedAt="2026-11-12T09:30:00Z")
+    send(client, [output(0, *[f"2:{i}" for i in range(100)])])
+    lines = client.get("/api/runs/tiny-1/output", params={"limit": OUTPUT_KEPT}).json()["lines"]
+    assert len(lines) == OUTPUT_KEPT
+    assert (lines[0], lines[-1]) == ("1:100", "2:99")
+
+
+def test_a_takeover_before_the_server_noticed_notes_where_it_resumed(client, clock):
+    """Killed outright and continued within minutes: the pace and the time
+    left count from the new process's first step."""
+    create_run(client)
+    send(client, [metrics(400, train__loss=0.5)])
+    client.post("/api/runs/tiny-1/stop")
+    clock.advance(minutes=3)
+    run = create_run(client, startedAt="2026-11-12T09:03:00Z")
+    assert run["resumedAtStep"] == 400
+    assert run["stopRequestedAt"] is None, "asked of the earlier process"
+
+
+def test_an_earlier_processs_late_end_doesnt_end_the_run(client, clock):
+    create_run(client)
+    clock.advance(minutes=5)
+    create_run(client, startedAt="2026-11-12T09:05:00Z")
+    send(client, [{"type": "status", "status": "crashed", "message": "Stopped by SIGTERM",
+                   "time": "2026-11-12T09:04:00Z"}])
+    assert client.get("/api/runs/tiny-1").json()["status"] == "live"
+    send(client, [{"type": "status", "status": "finished", "time": "2026-11-12T09:05:00Z"}])
+    assert client.get("/api/runs/tiny-1").json()["status"] == "finished"
+
+
+def test_an_earlier_processs_description_sent_again_changes_no_start(client, clock):
+    create_run(client)
+    clock.advance(minutes=5)
+    create_run(client, startedAt="2026-11-12T09:05:00Z")
+    run = create_run(client, startedAt="2026-11-12T09:00:00Z")
+    assert run["startedAt"] == "2026-11-12T09:05:00Z"
+    assert len(run["jobs"]) == 2
+
+
+def test_a_logger_whose_clock_is_ahead_is_one_process(client, clock):
+    """It sends its description again now and then, each time with a start
+    that the server's clock hasn't reached or only just passed."""
+    ahead = "2026-11-12T09:20:00Z"
+    create_run(client, startedAt=ahead)
+    for minutes in (5, 10, 15):
+        clock.advance(minutes=minutes)
+        send(client, [metrics(minutes, train__loss=1.0)])
+        run = create_run(client, startedAt=ahead)
+        assert run["startedAt"] == "2026-11-12T09:00:00Z"
+        assert len(run["jobs"]) == 1 and run["status"] == "live"
+
+
+def test_a_waiting_run_that_ran_before_is_not_taken_over(client):
+    """`soliton sbatch --id tiny-1`, whose script then starts a run of
+    another name: tiny-1 is no placeholder, it holds what it logged."""
+    create_run(client)
+    send(client, [metrics(500, train__loss=0.5), {"type": "status", "status": "crashed"}])
+    queue_job(client, "tiny-1")
+    create_run(client, "other", system={"slurm": {"jobId": "555"}})
+    assert client.get("/api/runs/tiny-1").json()["currentStep"] == 500
+
+
+def test_a_run_continued_by_a_queued_job_takes_its_placeholders_place(client, clock):
+    """Plain `soliton sbatch` of a script that calls init(id="tiny-1") again."""
+    create_run(client)
+    send(client, [{"type": "status", "status": "crashed"}])
+    queue_job(client)
+    clock.advance(minutes=30)
+    run = create_run(client, startedAt="2026-11-12T09:30:00Z",
+                     system={"slurm": {"jobId": "555", "submitTime": "2026-11-12T08:30:00Z"}})
+    assert run["status"] == "live"
+    assert client.get("/api/runs/queued-555").status_code == 404
+
+
+def test_a_run_heard_from_while_it_is_checked_is_not_marked_lost(app, client, clock):
+    """Data that arrives between the check's read and its write."""
+    from sqlalchemy import event as sql_event
+
+    create_run(client)
+    clock.advance(minutes=11)
+    store, sent = app.state.store, []
+    engine = store._sessions.kw["bind"]
+    if engine.dialect.name == "sqlite":
+        pytest.skip("SQLite's check holds the only connection that writes")
+
+    def data_arrives(_conn, _cursor, statement, *_):
+        if statement.startswith("UPDATE runs") and not sent:
+            sent.append(True)
+            send(client, [metrics(1, train__loss=1.0)])
+
+    sql_event.listen(engine, "before_cursor_execute", data_arrives)
+    try:
+        assert store.mark_stale(app.state.settings.stale_after) == []
+    finally:
+        sql_event.remove(engine, "before_cursor_execute", data_arrives)
+    assert sent and client.get("/api/runs/tiny-1").json()["status"] == "live"
+
+
+def test_an_older_logger_comes_back_after_lost_contact(app, client, clock):
+    """It has no key to show; its data must still get in."""
+    token = client.post("/api/job-token").json()["token"]
+    create_run(client)
+    clock.advance(minutes=11)
+    app.state.store.mark_stale(app.state.settings.stale_after)
+    with job_client(app, token) as job:
+        reply = job.post("/api/runs/tiny-1/events", json={"events": [metrics(5, train__loss=1.0)]})
+        assert reply.status_code == 200
+    assert client.get("/api/runs/tiny-1").json()["status"] == "live"
+
+
+def test_a_made_up_key_doesnt_widen_what_a_queue_refresh_may_change(app, client):
+    token = client.post("/api/job-token").json()["token"]
+    queue_job(client)
+    with job_client(app, token) as job:
+        reply = job.put("/api/runs/queued-555", headers={"X-Run-Key": "made-up-0123456789"}, json={
+            "name": "hijacked", "host": "elsewhere", "queued": True,
+            "system": {"slurm": {"jobId": "555", "reason": "Resources"}}})
+        assert reply.status_code == 200
+    run = client.get("/api/runs/queued-555").json()
+    assert (run["name"], run["host"]) == ("tiny", "Sherlock")
+    assert run["system"]["slurm"]["reason"] == "Resources"
+
+
+def test_thinning_layer_statistics_keeps_each_curves_spike(client):
+    """All of a layer's numbers share a step: an even stride missed peaks."""
+    create_run(client)
+    for first in range(0, 3000, 500):
+        send(client, [{"type": "layers", "step": step, "layers": [
+            layer("fc1", grad=1000.0 if step == 1777 else 1.0)]}
+            for step in range(first, first + 500)])
+    send(client, [{"type": "status", "status": "finished"}])
+    before = client.get("/api/runs/tiny-1/layers", params={"maxPoints": 5000}).json()
+    assert client.post("/api/runs/tiny-1/thin").status_code == 200
+    [thinned] = client.get("/api/runs/tiny-1/layers", params={"maxPoints": 5000}).json()
+    norms = {p["step"]: p["value"] for p in thinned["gradNorm"]["points"]}
+    assert len(norms) <= 1010 < len(before[0]["gradNorm"]["points"])
+    assert norms[1777] == 1000.0 and max(norms) == 2999
+
+
+# Strangers --------------------------------------------------------------------
+
+def test_a_large_body_needs_a_good_token_before_it_is_read(app, client):
+    from soliton_server.app import AUTH_FAILURES_ALLOWED, STRANGER_BYTES
+
+    large = {"name": "x", "hyperparameters": {"note": "n" * STRANGER_BYTES}}
+    job = client.post("/api/job-token").json()["token"]
+    with TestClient(app) as anyone:
+        reply = anyone.put("/api/runs/big", json=large)
+        assert (reply.status_code, reply.json()) == (401, {"detail": "Missing or wrong token"})
+        assert anyone.put("/api/runs/big", json=large, headers=AUTH).status_code == 200
+
+        def chunks():
+            yield b'{"name": "x", "notes": "'
+            for _ in range(20):
+                yield b"n" * 5000
+            yield b'"}'
+
+        assert anyone.put("/api/runs/big", content=chunks()).status_code == 401
+        # A guess counts as one, whatever the size of its request.
+        wrong = {"Authorization": "Bearer guess-0123456789"}
+        for _ in range(AUTH_FAILURES_ALLOWED):
+            assert anyone.put("/api/runs/big", json=large, headers=wrong).status_code == 401
+        assert anyone.put("/api/runs/big", json=large, headers=wrong).status_code == 429
+        assert anyone.get("/api/runs", headers=wrong).status_code == 429
+    with job_client(app, job) as c:
+        many = {"events": [output(0, *["x" * 1000] * 100)]}
+        c.put("/api/runs/mine", json={"name": "m"}, headers={"X-Run-Key": "k" * 20})
+        assert c.post("/api/runs/mine/events", json=many,
+                      headers={"X-Run-Key": "k" * 20}).status_code == 200
+
+
+def test_a_token_made_while_the_main_one_is_rotated_away_is_refused(app, client):
+    """The request passed the first check with the old token, then waited."""
+    import threading
+
+    store = app.state.store
+    keep, waiting, go = store.set_setting, threading.Event(), threading.Event()
+
+    def slowly(key, value):
+        keep(key, value)
+        if key == "retiredTokenHashes":  # Halfway through the rotation.
+            waiting.set()
+            go.wait(5)
+
+    store.set_setting = slowly
+    replies = {}
+    rotate = threading.Thread(target=lambda: replies.update(
+        rotate=client.post("/api/token/rotate", json={"revokeOthers": True})))
+    make = threading.Thread(target=lambda: replies.update(
+        make=client.post("/api/job-token")))
+    rotate.start()
+    assert waiting.wait(5)
+    make.start()
+    make.join(0.3)
+    go.set()
+    rotate.join(5)
+    make.join(5)
+    assert replies["rotate"].status_code == 200
+    assert replies["make"].status_code == 401
+    with job_client(app, replies["rotate"].json()["token"]) as fresh:
+        assert fresh.get("/api/session").json()["jobToken"] is False

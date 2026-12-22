@@ -45,7 +45,9 @@ exec python3 train.py                    # exec: Python must be the job script t
 - Sherlock's compute nodes reach the internet and the test server, so runs
   report live. Offline runs (or if the server was down) upload later from a
   login node, by hand: `python3 -m soliton sync $SCRATCH/soliton-runs` (with
-  `PYTHONPATH` set and the server's env sourced). Never in a loop.
+  `PYTHONPATH` set and the server's env sourced). Never in a loop. Only for
+  a server restored from a backup: `sync --all`, which sends everything
+  again (runs the user deleted since come back too).
 - System metrics (CPU, memory against `--mem`, GPUs) are the whole job's,
   read from its cgroup: nothing to add.
 - Job arrays: `name=f"sweep-{os.environ['SLURM_ARRAY_TASK_ID']}"` or the
