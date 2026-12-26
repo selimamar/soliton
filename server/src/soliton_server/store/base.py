@@ -262,13 +262,14 @@ class StoreBase:
         """Around a transaction that deletes runs, or deletes or rewrites
         their points: whatever became of it, what is kept of [run_ids] is read
         again."""
-        try:
-            yield
-        finally:
-            for run_id in run_ids:
-                self._curves.changed(run_id)
-                self._layer_curves.changed(run_id)
-                self._briefs.changed(run_id)
+        with self._curves.writing(run_ids):
+            try:
+                yield
+            finally:
+                for run_id in run_ids:
+                    self._curves.changed(run_id)
+                    self._layer_curves.changed(run_id)
+                    self._briefs.changed(run_id)
 
     @staticmethod
     def _sim_time(session: Session, run_id: str) -> float | None:

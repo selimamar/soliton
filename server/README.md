@@ -191,7 +191,9 @@ compares their costs. In short:
 
 Run a single process: live updates are pushed from memory, and recently read
 curves are kept in it (up to about 115 MB), so several workers wouldn't see
-each other's changes. Nothing else should write to the database while the
+each other's changes. What the lists show of long curves that ended (their
+preview, latest and lowest value) is also saved in the database, so the
+first runs list after a restart needn't read every point again. Nothing else should write to the database while the
 server runs. Tables are created, and existing
 databases upgraded, on startup ([Database migrations](#database-migrations)).
 

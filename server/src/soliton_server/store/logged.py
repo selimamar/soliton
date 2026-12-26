@@ -108,9 +108,10 @@ class LoggedPart(StoreBase):
         step) and its lowest finite value. For sweeps across runs."""
         with self._sessions() as session:
             runs = session.execute(select(RunRow.id, RunRow.status)).all()
+            live = {run_id for run_id, status in runs if status == "live"}
             digests = self._curves.digests(
-                session, [(run_id, name) for run_id, _ in runs for name in names],
-                live={run_id for run_id, status in runs if status == "live"})
+                session, [(run_id, name) for run_id, _ in runs for name in names], live=live)
+        self._curves.save(self._sessions, live)
         result: dict[str, dict] = defaultdict(dict)
         for (run_id, name), digest in digests.items():
             result[run_id][name] = {

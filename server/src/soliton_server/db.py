@@ -97,6 +97,22 @@ class MetricPointRow(Base):
     code: Mapped[int] = mapped_column(SmallInteger, default=0)
 
 
+class CurveDigestRow(Base):
+    """What lists show of a long curve of a run that isn't live (series.Digest),
+    so that a server that just started needn't read every point. [step] is the
+    curve's last when it was worked out; deleted when the run logs more, and
+    not used if the curve ends elsewhere (an older server wrote to it)."""
+
+    __tablename__ = "curve_digests"
+
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    name: Mapped[str] = mapped_column(String(200), primary_key=True)
+    step: Mapped[int] = mapped_column(Integer)
+    digest: Mapped[dict] = mapped_column(JSON)
+
+
 class RunNotesRow(Base):
     """What people add to a run: tags and a note. In a table of its own so
     the logger, which resends the run's description, never overwrites them."""

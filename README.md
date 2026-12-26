@@ -361,6 +361,7 @@ lib/
       api_client.dart           HTTP to the server, with typed errors
       server_connection.dart    server address + token
       live_updates.dart         WebSocket: refreshes what changed, raises alerts
+      last_runs.dart            the last runs list, shown until the server answers
       settings_store.dart       saved settings (SharedPreferences) + Setting<T>
       token_store.dart          the server token, in secure storage
   features/                     one folder per screen
@@ -416,6 +417,10 @@ server when you're connected, otherwise demo data (or nothing, with the
 when that changes. NaN and infinity travel as the strings `"NaN"`,
 `"Infinity"` and `"-Infinity"`, since JSON has no such numbers.
 
+The app keeps the last runs list of the server shown in its cache folder (at
+most once a minute; not on the web), and shows it at the next start until
+the server answers. Disconnecting deletes it.
+
 Live updates reload what a changed run shows, once its last request is
 answered, and the runs list at most every 5 s; a hidden tab catches up when
 it's opened again.
@@ -462,6 +467,7 @@ holding a demo run. A release waits for the same tests.
 | `go_router` | Navigation |
 | `http` | Requests to the server |
 | `web_socket_channel` | Live updates |
+| `path_provider` | The cache folder, for the last runs list |
 | `shared_preferences` | Saved settings and the server address |
 | `flutter_secure_storage` | The server token, in the Keychain or Keystore |
 

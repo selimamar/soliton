@@ -5,6 +5,7 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app.dart';
+import 'data/services/last_runs.dart';
 import 'data/services/settings_store.dart';
 import 'data/services/token_store.dart';
 
@@ -34,6 +35,7 @@ Future<void> main() async {
         settingsStoreProvider.overrideWithValue(store),
         tokenStoreProvider.overrideWithValue(tokens),
         savedTokenProvider.overrideWithValue(token),
+        lastRunsFileProvider.overrideWithValue(lastRunsFile),
       ],
       child: const SolitonApp(),
     ),

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..db import (
     Base,
+    CurveDigestRow,
     DatasetUseRow,
     FieldRow,
     ImageRow,
@@ -93,7 +94,7 @@ FROM (SELECT bytes, needed FROM heap UNION ALL SELECT bytes, needed FROM idx
 
 class StoragePart(StoreBase):
     # Everything kept per run, deleted with it.
-    _RUN_TABLES = (MetricPointRow, LayerPointRow, LayerRow, FieldRow, RunItemRow,
+    _RUN_TABLES = (CurveDigestRow, MetricPointRow, LayerPointRow, LayerRow, FieldRow, RunItemRow,
                    RunNotesRow, RunSystemRow, RunSimulationRow, DatasetUseRow,
                    RunOutputRow, RunResumeRow, RunStopRow, RunJobRow, RunKeyRow,
                    RunHealthRow, RunThinRow, ImageRow, RunAgentNoteRow)
@@ -240,6 +241,7 @@ class StoragePart(StoreBase):
             if row.status not in ("finished", "crashed"):
                 raise RunNotEnded(run_id)
             before = self._run_sizes(session, run_id).get(run_id, {}).get("bytes", 0)
+            session.execute(delete(CurveDigestRow).where(CurveDigestRow.run_id == run_id))
             self._thin_points(session, run_id, max_points)
             for table, keys in ((FieldRow, ("name",)), (ImageRow, ("name",)),
                                 (RunItemRow, ("type", "name"))):

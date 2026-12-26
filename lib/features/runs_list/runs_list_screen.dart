@@ -9,7 +9,7 @@ import '../../data/services/live_updates.dart';
 import '../../models/run.dart';
 import '../../shared/search.dart';
 import '../../shared/selection.dart';
-import '../../shared/widgets/async_value_view.dart';
+import '../../shared/widgets/last_runs_view.dart';
 import '../../shared/widgets/connection_banner.dart';
 import '../../shared/widgets/group_order.dart';
 import '../../shared/widgets/delete_dialog.dart';
@@ -55,12 +55,9 @@ class RunsListScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: picked == null ? _appBar(context, ref) : _pickingAppBar(context, ref, picked),
-      body: AsyncValueView(
+      body: LastRunsView(
         value: ref.watch(runsProvider),
-        // A live update refreshes the list in place; a spinner only when
-        // the list itself is replaced (another server).
-        keepDataWhileReloading: !ref.watch(allRunsProvider).isReloading,
-        onRetry: () => ref.invalidate(allRunsProvider),
+        among: (run) => !run.isSimulation,
         data: (runs) => _RunsList(runs: runs),
       ),
     );

@@ -10,7 +10,7 @@ import '../../shared/clock.dart';
 import '../../shared/search.dart';
 import '../../shared/selection.dart';
 import '../../shared/widgets/agent_badge.dart';
-import '../../shared/widgets/async_value_view.dart';
+import '../../shared/widgets/last_runs_view.dart';
 import '../../shared/widgets/connection_banner.dart';
 import '../../shared/widgets/delete_dialog.dart';
 import '../../shared/widgets/group_order.dart';
@@ -45,10 +45,9 @@ class SimulationsScreen extends ConsumerWidget {
     final picked = ref.watch(simulationSelectionProvider);
     return Scaffold(
       appBar: picked == null ? _appBar(context, ref) : _pickingAppBar(context, ref, picked),
-      body: AsyncValueView(
+      body: LastRunsView(
         value: ref.watch(simulationsProvider),
-        keepDataWhileReloading: !ref.watch(allRunsProvider).isReloading,
-        onRetry: () => ref.invalidate(allRunsProvider),
+        among: (run) => run.isSimulation,
         data: (simulations) => _SimulationsList(simulations: simulations),
       ),
     );

@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..db import (
+    CurveDigestRow,
     FieldRow,
     ImageRow,
     LayerPointRow,
@@ -114,15 +115,16 @@ class IngestPart(StoreBase):
                 for name in event.values:
                     first_steps[name] = min(event.step, first_steps.get(name, event.step))
         layer_steps = [event.step for event in events if isinstance(event, LayersEvent)]
-        try:
-            return self._ingest(run_id, events, writer, run_key)
-        finally:  # After the commit.
-            self._curves.changed(run_id, first_steps)
-            if layer_steps:
-                self._layer_curves.changed(run_id, min(layer_steps))
+        with self._curves.writing([run_id] if first_steps else []):
+            try:
+                return self._ingest(run_id, events, writer, run_key, list(first_steps))
+            finally:  # After the commit.
+                self._curves.changed(run_id, first_steps)
+                if layer_steps:
+                    self._layer_curves.changed(run_id, min(layer_steps))
 
     def _ingest(self, run_id: str, events: Sequence, writer: str,
-                run_key: str | None) -> list[Change]:
+                run_key: str | None, metrics: Sequence[str]) -> list[Change]:
         now = self._clock()
         changes: list[Change] = []
         with self._sessions.begin() as session:
@@ -132,6 +134,9 @@ class IngestPart(StoreBase):
             # no key (see _check_writer).
             refresh = row.status == "queued" and all(isinstance(e, StatusEvent) for e in events)
             self._check_writer(session, row, writer, run_key, queue_refresh=refresh)
+            for names in self._in_chunks(metrics):  # Of those in [events].
+                session.execute(delete(CurveDigestRow).where(
+                    CurveDigestRow.run_id == run_id, CurveDigestRow.name.in_(names)))
             layers = {layer.name: layer for layer in session.scalars(
                 select(LayerRow).where(LayerRow.run_id == run_id)
             )} if any(isinstance(event, LayersEvent) for event in events) else {}

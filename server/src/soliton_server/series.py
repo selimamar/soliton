@@ -10,34 +10,45 @@ a limit), so that only the points added since are read.
 Every write goes through this process (the server runs one worker). After
 each commit, the Store says what it wrote ([SeriesCache.changed]); anything
 read before that is then read again.
+
+The digests of long curves that have stopped growing are also saved in the
+database (CurveDigestRow), for the next start of the server.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import math
 import threading
 from array import array
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from itertools import groupby
 from typing import NamedTuple, Optional
 
-from sqlalchemy import Text, and_, cast, or_, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import Text, and_, bindparam, cast, func, or_, select, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
 
-from .db import LayerPointRow, MetricPointRow
-from .floats import decode_float, from_columns, sample_indices
+from .db import CurveDigestRow, LayerPointRow, MetricPointRow
+from .floats import decode_float, encode_float, from_columns, sample_indices
+
+log = logging.getLogger(__name__)
 
 PREVIEW_POINTS = 60
 KEPT_POINTS = 4_000_000  # In whole curves, 16 bytes each: 64 MB.
 KEPT_LAYER_VALUES = 3_000_000  # In layers' curves, 16 bytes each: 48 MB.
 _RUNS_PER_QUERY = 25  # Whole curves read at once.
 _CURVES_PER_QUERY = 50  # Curves whose new points are read at once.
+_DIGESTS_PER_QUERY = 500
+SAVED_FROM = 500  # Points: a shorter curve's digest is as quick to work out.
 
 Key = tuple[str, str]  # (run id, metric name)
 
 _points = MetricPointRow.__table__.c
+_saved = CurveDigestRow.__table__
 
 # Each name once, by jumping from one to the next in the primary key's index:
 # DISTINCT would read every point.
@@ -58,6 +69,25 @@ class Digest(NamedTuple):
     latest: float  # At its last step.
     min: Optional[float]  # Its lowest finite value.
     preview: tuple[float, ...]  # At most PREVIEW_POINTS values, keeping its shape.
+
+    def to_json(self) -> dict:
+        return {"latest": encode_float(self.latest),
+                "min": None if self.min is None else encode_float(self.min),
+                "preview": [encode_float(value) for value in self.preview]}
+
+    @classmethod
+    def from_json(cls, json: Mapping) -> Digest:
+        return cls(latest=decode_float(json["latest"]),
+                   min=None if json["min"] is None else decode_float(json["min"]),
+                   preview=tuple(decode_float(value) for value in json["preview"]))
+
+
+class _Known(NamedTuple):
+    """A digest in memory."""
+
+    version: int  # Of its curve, when it was read.
+    digest: Optional[Digest]
+    save_at: Optional[int]  # Its last step, if it is to be saved; None: saved, or short.
 
 
 class Series:
@@ -120,7 +150,10 @@ class SeriesCache:
         # run id -> metric name -> its last write; None: the run's last write
         # that may have touched any of its metrics.
         self._versions: dict[str, dict[Optional[str], int]] = {}
-        self._digests: dict[str, dict[str, tuple[int, Optional[Digest]]]] = {}
+        self._digests: dict[str, dict[str, _Known]] = {}
+        # Held while digests are saved, and to begin a write: see [writing].
+        self._saving = threading.Lock()
+        self._under_way: Counter[str] = Counter()  # Writes, per run.
         # Whole curves, the least recently used first.
         self._series: OrderedDict[Key, tuple[int, Series]] = OrderedDict()
         self._points = 0
@@ -146,6 +179,54 @@ class SeriesCache:
                 if kept is not None and step <= kept[1].steps[-1]:
                     self._forget((run_id, name))
 
+    @contextmanager
+    def writing(self, run_ids: Collection[str]) -> Iterator[None]:
+        """Around a transaction that writes points of [run_ids], and its
+        [changed]. The transaction deletes their saved digests; none is saved
+        meanwhile, or it could miss one saved from the points before."""
+        with self._saving, self._lock:
+            self._under_way.update(run_ids)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._under_way.subtract(run_ids)
+                self._under_way += Counter()  # Drops the zeros.
+
+    def save(self, sessions: sessionmaker, live: Collection[str] = ()) -> None:
+        """Saves the digests worked out since the last time, but those of
+        [live] runs, which will change. Call without a session open. Failing
+        only means working them out again after the next start."""
+        with self._lock:
+            new = {(run_id, name): known for run_id, digests in self._digests.items()
+                   if run_id not in live
+                   for name, known in digests.items() if known.save_at is not None}
+        if not new:
+            return
+        try:
+            with self._saving:
+                with self._lock:
+                    new = {key: known for key, known in new.items()
+                           if key[0] not in self._under_way and self._version(key) == known.version}
+                if not new:
+                    return
+                with sessions.begin() as session:
+                    session.execute(
+                        _saved.delete().where(_saved.c.run_id == bindparam("run"),
+                                              _saved.c.name == bindparam("curve")),
+                        [{"run": run_id, "curve": name} for run_id, name in new])
+                    session.execute(_saved.insert(), [
+                        {"run_id": run_id, "name": name, "step": known.save_at,
+                         "digest": known.digest.to_json()}
+                        for (run_id, name), known in new.items()])
+        except SQLAlchemyError:
+            log.warning("Couldn't save the curves' previews", exc_info=True)
+            return
+        with self._lock:
+            for (run_id, name), known in new.items():
+                if self._digests.get(run_id, {}).get(name) is known:
+                    self._digests[run_id][name] = known._replace(save_at=None)
+
     def names(self, session: Session, run_id: str) -> list[str]:
         """The metrics [run_id] logged, in order."""
         return list(session.execute(_NAMES, {"run_id": run_id}).scalars())
@@ -164,19 +245,47 @@ class SeriesCache:
         with self._lock:
             for key in dict.fromkeys(wanted):
                 run_id, name = key
-                version, digest = self._digests.get(run_id, {}).get(name, (None, None))
-                if version != self._version(key):
+                known = self._digests.get(run_id, {}).get(name)
+                if known is None or known.version != self._version(key):
                     missing.append(key)
-                elif digest is not None:
-                    found[key] = digest
+                elif known.digest is not None:
+                    found[key] = known.digest
+        for key, version, digest in self._load_saved(
+                session, [key for key in missing if key[0] not in live]):
+            found[key] = digest
+            self._know(key, _Known(version, digest, save_at=None))
+        missing = [key for key in missing if key not in found]
         for key, version, series in self._load(session, missing, keep=live):
             digest = series.digest()
             if digest is not None:
                 found[key] = digest
-            with self._lock:
-                if self._version(key) == version:
-                    self._digests.setdefault(key[0], {})[key[1]] = (version, digest)
+            self._know(key, _Known(version, digest,
+                                   save_at=series.steps[-1] if len(series) >= SAVED_FROM else None))
         return found
+
+    def _know(self, key: Key, known: _Known) -> None:
+        with self._lock:
+            if self._version(key) == known.version:
+                self._digests.setdefault(key[0], {})[key[1]] = known
+
+    def _load_saved(self, session: Session, keys: Iterable[Key]) -> Iterator[tuple[Key, int, Digest]]:
+        """The saved digests among [keys], with the versions they were read at."""
+        by_name: dict[str, dict[str, int]] = defaultdict(dict)
+        with self._lock:
+            for key in keys:
+                by_name[key[1]][key[0]] = self._version(key)
+        last_step = (select(func.max(_points.step))
+                     .where(_points.run_id == _saved.c.run_id, _points.name == _saved.c.name)
+                     .scalar_subquery())
+        for name, versions in by_name.items():
+            run_ids = list(versions)
+            for start in range(0, len(run_ids), _DIGESTS_PER_QUERY):
+                rows = session.execute(
+                    select(_saved.c.run_id, _saved.c.digest)
+                    .where(_saved.c.run_id.in_(run_ids[start:start + _DIGESTS_PER_QUERY]),
+                           _saved.c.name == name, _saved.c.step == last_step)).all()
+                for run_id, digest in rows:
+                    yield (run_id, name), versions[run_id], Digest.from_json(digest)
 
     def _version(self, key: Key) -> int:
         versions = self._versions.get(key[0])

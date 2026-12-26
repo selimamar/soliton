@@ -38,8 +38,11 @@ class RunsPart(StoreBase):
                      .order_by(RunRow.started_at.desc()))
             if status is not None:
                 query = query.where(RunRow.status == status)
-            return self._runs_json(session, session.scalars(query).all(), brief=True,
-                                   scripts=scripts)
+            rows = session.scalars(query).all()
+            live = {row.id for row in rows if row.status == "live"}
+            result = self._runs_json(session, rows, brief=True, scripts=scripts)
+        self._curves.save(self._sessions, live)
+        return result
 
     def get_run(self, run_id: str) -> dict:
         with self._sessions() as session:

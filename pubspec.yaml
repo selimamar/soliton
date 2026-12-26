@@ -31,6 +31,8 @@ dependencies:
   # The server token, in the Keychain or Keystore (data/services/token_store.dart).
   flutter_secure_storage: ^11.2.0
   share_plus: ^13.3.1
+  # The cache folder, for the last runs list (data/services/last_runs.dart).
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

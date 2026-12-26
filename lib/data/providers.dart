@@ -14,6 +14,7 @@ import 'empty_run_repository.dart';
 import 'mock/mock_run_repository.dart';
 import 'run_repository.dart';
 import 'services/api_client.dart';
+import 'services/last_runs.dart';
 import 'services/saved_servers.dart';
 import 'services/server_connection.dart';
 import 'services/settings_store.dart';
@@ -243,10 +244,15 @@ Duration? retryDataRequest(int retryCount, Object error) {
 
 /// Everything the server has: training runs and simulations, newest first.
 /// Screens read [runsProvider] or [simulationsProvider]; refresh this one.
-final allRunsProvider = FutureProvider<List<Run>>(
-  (ref) => ref.watch(runRepositoryProvider).fetchRuns(),
-  retry: retryDataRequest,
-);
+final allRunsProvider = FutureProvider<List<Run>>((ref) async {
+  final repository = ref.watch(runRepositoryProvider);
+  final shown = LastRunsStore.keyOf(ref.watch(serversProvider));
+  final kept = ref.watch(lastRunsStoreProvider);
+  if (shown == null) kept.clear();
+  final runs = await repository.fetchRuns();
+  if (shown != null && ref.mounted) kept.save(shown, runs); // For the next start.
+  return runs;
+}, retry: retryDataRequest);
 
 /// The training runs (the runs list, compare, sweep, farm).
 final runsProvider = FutureProvider<List<Run>>(
