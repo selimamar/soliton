@@ -127,6 +127,7 @@ void main() {
       await tester.tap(find.byTooltip('Pick datasets to delete'));
       await tester.pumpAndSettle();
       expect(find.text('Pick datasets'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('cifar10'), 200, scrollable: visibleList());
       await tester.ensureVisible(find.text('cifar10'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('cifar10'));
@@ -135,7 +136,9 @@ void main() {
       await tester.tap(find.byTooltip('Delete picked datasets'));
       await tester.pumpAndSettle();
       await confirm(tester);
-      expect(find.text('cifar10'), findsNothing);
+      expect(find.text('cifar10', skipOffstage: false), findsNothing);
+      final left = await containerOf(tester).read(datasetsProvider.future);
+      expect(left.map((d) => d.id), isNot(contains('cifar10')));
     });
 
     testWidgets('no longer lists a deleted run as a user', (tester) async {

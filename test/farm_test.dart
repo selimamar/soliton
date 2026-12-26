@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:soliton/app/theme.dart';
 import 'package:soliton/data/mock/mock_runs.dart';
-import 'package:soliton/features/farm/farm_painter.dart';
+import 'package:soliton/features/farm/farm_creatures_painter.dart';
+import 'package:soliton/features/farm/farm_drawing.dart';
+import 'package:soliton/features/farm/farm_palette.dart';
 import 'package:soliton/features/farm/farm_world.dart';
 import 'package:soliton/features/settings/settings_providers.dart';
 import 'package:soliton/models/run.dart';
@@ -67,6 +69,42 @@ void main() {
     for (final egg in world.eggs) {
       expect(world.layout.nest.inflate(16).contains(egg.position), isTrue, reason: egg.id);
     }
+  });
+
+  testWidgets('a run\'s news shows even while the farm stands still', (tester) async {
+    late FarmPalette palette;
+    await tester.pumpWidget(
+      Builder(
+        builder: (context) {
+          palette = FarmPalette.of(context);
+          return const SizedBox();
+        },
+      ),
+    );
+    final runs = _runs();
+    final world = _world(runs, animate: false);
+    FarmCreaturesPainter painter() => FarmCreaturesPainter(
+      world: world,
+      palette: palette,
+      labelStyle: const TextStyle(),
+      text: FarmTextCache(),
+      onSelect: (_) {},
+    );
+    var before = painter();
+    world.sync(runs);
+    expect(painter().shouldRepaint(before), isFalse, reason: 'nothing new');
+
+    final live = runs.firstWhere((r) => r.status == RunStatus.live);
+    final further = Run.fromJson({...live.toJson(), 'currentStep': live.currentStep + 1});
+    world.sync([for (final run in runs) run.id == live.id ? further : run]);
+    expect(painter().shouldRepaint(before), isTrue, reason: 'further on');
+
+    before = painter();
+    world.sync([
+      for (final run in runs)
+        if (run.id != live.id) run,
+    ]);
+    expect(painter().shouldRepaint(before), isTrue, reason: 'one gone');
   });
 
   test('a run that finishes hatches out of its egg', () {

@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:soliton/data/mock/mock_run_repository.dart';
 import 'package:soliton/data/mock/mock_runs.dart';
-import 'package:soliton/features/farm/farm_painter.dart';
+import 'package:soliton/features/farm/farm_creatures_painter.dart';
 import 'package:soliton/features/farm/farm_world.dart';
 import 'package:soliton/models/run.dart';
 

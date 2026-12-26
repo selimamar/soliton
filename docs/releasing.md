@@ -133,15 +133,20 @@ the Apple Developer Program first. See
    the build number, which must go up for Android to accept the update),
    and `appVersion` in `lib/app/constants.dart` to match (the version
    Settings shows; `test/app_version_test.dart` fails until they agree).
-2. Commit, then tag and push, e.g. `git tag v0.3.1 && git push origin main v0.3.1`.
-3. The workflow builds the Mac zip and the APK, publishes the release and
-   updates the cask. It installs the NDK itself before the Android build
-   and retries if the download breaks. If a job fails anyway, no release is
-   published. For a passing reason (a network hiccup on GitHub's side) or a
-   wrong secret (fix it first: a re-run reads the secrets afresh), open the
-   run and choose **Re-run jobs → Re-run failed jobs**, and the release
-   publishes with no new tag. Only a fix in the code needs the tag moved:
+2. Commit and push `main`, and wait for the tests to pass (the repository's
+   Actions tab): they run on every push, from `.github/workflows/tests.yml`.
+   Then tag: `git tag v0.3.1 && git push origin v0.3.1`.
+3. The release workflow runs the same tests while it builds the Mac zip and
+   the APK, then publishes the release and updates the cask. It installs the
+   NDK itself before the Android build and retries if the download breaks.
+   If a test or a build fails, no release is published. For a passing reason
+   (a network hiccup on GitHub's side) or a wrong secret (fix it first: a
+   re-run reads the secrets afresh), open the run and choose **Re-run jobs →
+   Re-run failed jobs**, and the release publishes with no new tag. Only a
+   fix in the code needs the tag moved:
    `git push origin :v0.3.1 && git tag -d v0.3.1`, then tag and push again.
+
+When you upgrade Flutter, change `FLUTTER_VERSION` in both workflows.
 
 ## 5. The Python packages on PyPI
 

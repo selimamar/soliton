@@ -1,14 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show FutureProviderFamily;
 
-import '../models/agent.dart';
 import '../models/dataset.dart';
 import '../models/field_snapshot.dart';
-import '../models/layer_stats.dart';
-import '../models/metric_series.dart';
 import '../models/run.dart';
 import '../models/run_insights.dart';
-import '../models/run_output.dart';
 import '../models/logged_image.dart';
 import 'agent_repository.dart';
 import 'api_run_repository.dart';
@@ -283,33 +280,54 @@ final simulationsProvider = FutureProvider<List<Run>>(
 
 Duration? _noRetry(int retryCount, Object error) => null;
 
+/// The requests live updates may repeat that have no answer yet. A live
+/// update waits for them: reloading a provider drops the answer on its way,
+/// so with updates coming faster than answers none would ever arrive.
+/// (Asking the provider whether it is loading would make one that a hidden
+/// tab has paused load again.)
+final loadsUnderWayProvider = Provider<LoadsUnderWay>((ref) => LoadsUnderWay());
+
+class LoadsUnderWay {
+  final _counts = <Object, int>{};
+
+  bool has(Object key) => _counts.containsKey(key);
+
+  /// [load]'s result; [key] counts as under way until it is there.
+  Future<T> track<T>(Object key, Future<T> load) async {
+    _counts[key] = (_counts[key] ?? 0) + 1;
+    try {
+      return await load;
+    } finally {
+      final left = _counts[key]! - 1;
+      left == 0 ? _counts.remove(key) : _counts[key] = left;
+    }
+  }
+}
+
 // Per-run providers are auto-disposed: a run's data (possibly large time
 // series) is dropped as soon as no screen shows that run any more.
 
-final runProvider = FutureProvider.autoDispose.family<Run, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchRun(runId),
-  retry: retryDataRequest,
-);
+FutureProviderFamily<T, String> _ofRun<T>(
+  Future<T> Function(RunRepository runs, String runId) fetch,
+) {
+  late final FutureProviderFamily<T, String> family;
+  return family = FutureProvider.autoDispose.family<T, String>(
+    (ref, runId) => ref
+        .watch(loadsUnderWayProvider)
+        .track(family(runId), fetch(ref.watch(runRepositoryProvider), runId)),
+    retry: retryDataRequest,
+  );
+}
 
-final runMetricsProvider = FutureProvider.autoDispose.family<Map<String, MetricSeries>, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchMetrics(runId),
-  retry: retryDataRequest,
-);
+final runProvider = _ofRun((runs, id) => runs.fetchRun(id));
 
-final layerStatsProvider = FutureProvider.autoDispose.family<List<LayerStats>, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchLayerStats(runId),
-  retry: retryDataRequest,
-);
+final runMetricsProvider = _ofRun((runs, id) => runs.fetchMetrics(id));
 
-final layerGradNormsProvider = FutureProvider.autoDispose.family<List<LayerGradNorm>, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchLayerGradNorms(runId),
-  retry: retryDataRequest,
-);
+final layerStatsProvider = _ofRun((runs, id) => runs.fetchLayerStats(id));
 
-final fieldsProvider = FutureProvider.autoDispose.family<List<FieldSummary>, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchFields(runId),
-  retry: retryDataRequest,
-);
+final layerGradNormsProvider = _ofRun((runs, id) => runs.fetchLayerGradNorms(id));
+
+final fieldsProvider = _ofRun((runs, id) => runs.fetchFields(id));
 
 /// Which snapshot to fetch: a run's field at a step.
 typedef FieldSnapshotKey = ({String runId, String name, int step});
@@ -320,10 +338,7 @@ final fieldSnapshotProvider = FutureProvider.autoDispose.family<FieldSnapshot, F
   retry: retryDataRequest,
 );
 
-final imagesProvider = FutureProvider.autoDispose.family<List<ImageSeries>, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchImages(runId),
-  retry: retryDataRequest,
-);
+final imagesProvider = _ofRun((runs, id) => runs.fetchImages(id));
 
 /// Which picture to fetch: a run's image at a step.
 typedef ImageKey = ({String runId, String name, int step});
@@ -335,32 +350,40 @@ final imageProvider = FutureProvider.autoDispose.family<LoggedImage, ImageKey>(
 );
 
 /// The latest lines a run's script printed.
-final runOutputProvider = FutureProvider.autoDispose.family<RunOutput, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchOutput(runId),
-  retry: retryDataRequest,
-);
+final runOutputProvider = _ofRun((runs, id) => runs.fetchOutput(id));
 
-final evalsProvider = FutureProvider.autoDispose.family<List<LoggedSeries<EvalStep>>, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchEvals(runId),
-  retry: retryDataRequest,
-);
+final evalsProvider = _ofRun((runs, id) => runs.fetchEvals(id));
 
-final curvesProvider = FutureProvider.autoDispose.family<List<LoggedSeries<CurveStep>>, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchCurves(runId),
-  retry: retryDataRequest,
-);
+final curvesProvider = _ofRun((runs, id) => runs.fetchCurves(id));
 
 /// What a run's monitoring is missing (the Overview's Monitoring card).
-final runChecksProvider = FutureProvider.autoDispose.family<List<RunCheck>, String>(
-  (ref, runId) => ref.watch(runRepositoryProvider).fetchChecks(runId),
-  retry: retryDataRequest,
-);
+final runChecksProvider = _ofRun((runs, id) => runs.fetchChecks(id));
+
+/// What live updates reload when a run changes (logged field snapshots and
+/// pictures never do).
+final liveRunProviders = <FutureProviderFamily<Object?, String>>[
+  runProvider,
+  runMetricsProvider,
+  layerStatsProvider,
+  layerGradNormsProvider,
+  fieldsProvider,
+  imagesProvider,
+  evalsProvider,
+  curvesProvider,
+  runOutputProvider,
+  runChecksProvider,
+];
 
 /// Per run, the latest and lowest value of the metrics named in the key
 /// (comma-separated, so equal requests share one fetch).
-final latestMetricsProvider = FutureProvider.autoDispose
-    .family<Map<String, Map<String, LatestMetric>>, String>(
-      (ref, names) => ref.watch(runRepositoryProvider).fetchLatestMetrics(names.split(',')),
+final FutureProviderFamily<Map<String, Map<String, LatestMetric>>, String> latestMetricsProvider =
+    FutureProvider.autoDispose.family<Map<String, Map<String, LatestMetric>>, String>(
+      (ref, names) => ref
+          .watch(loadsUnderWayProvider)
+          .track(
+            latestMetricsProvider,
+            ref.watch(runRepositoryProvider).fetchLatestMetrics(names.split(',')),
+          ),
       retry: retryDataRequest,
     );
 

@@ -320,7 +320,8 @@ What it does:
   `soliton.runs(project=..., tags=...)` gives the server's runs with their
   settings, every logged point of any metric (`run.metric("val/loss")`), and
   a table of each metric's final and best value per run (`runs.table(...)`,
-  to CSV or pandas). Needs the server's main token, not the job token.
+  to CSV or pandas). Needs an agent token or the server's main token, not
+  the job token.
 - **Alerts** while the app is open when a run finishes or crashes, when a
   live run, at its pace, won't finish before its Slurm time limit (once per
   job, while there's still time to save a checkpoint), when training goes
@@ -364,8 +365,13 @@ lib/
       token_store.dart          the server token, in secure storage
   features/                     one folder per screen
     runs_list/                  home screen, run card, grouping and ordering, picking runs to compare
-    farm/                       the farm: its world, sky and seasons, animals, painters, settings
-    run_detail/                 Overview, Metrics and Layers tabs + their widgets
+    farm/                       the farm: its world, sky and seasons, animals, settings;
+                                drawn by farm_scene_painter, farm_creatures_painter,
+                                farm_drawing and farm_labels
+    run_detail/                 a training run: Overview, Metrics and Layers tabs + their widgets
+    run_shared/                 what runs and simulations both show: System tab, status, jobs,
+                                output, notes, Stop button
+      fields/                   ... the Fields tab: maps, 3D volumes, curves, pictures
     compare/                    runs side by side
     compute/                    simulations: list, Overview, Diagnostics
     data/                       datasets: list and a dataset's page
@@ -377,10 +383,11 @@ lib/
     axis_scale.dart             round axis ticks, linear and logarithmic
     chart_settings.dart         log scale, steps/epochs
     clock.dart                  clockProvider: keeps elapsed times moving
-    widgets/                    cards, charts, chart options, sparkline, histogram, agent badge
+    widgets/                    cards, charts, chart options, sparkline, histogram, agent badge,
+                                confirm_dialog (confirm(), say()), keep_alive_tab
 test/                           unit, widget, accessibility and server tests
 logger/                         the Python logger (package `soliton`)
-server/                         the server (package `soliton-server`)
+server/                         the server (package `soliton-server`); its layout is in server/README.md
 docs/README.md                  index of the guides below
 docs/getting-started.md         the app and how to use it, for people
 docs/sherlock.md                using the logger on Sherlock
@@ -409,6 +416,10 @@ server when you're connected, otherwise demo data (or nothing, with the
 when that changes. NaN and infinity travel as the strings `"NaN"`,
 `"Infinity"` and `"-Infinity"`, since JSON has no such numbers.
 
+Live updates reload what a changed run shows, once its last request is
+answered, and the runs list at most every 5 s; a hidden tab catches up when
+it's opened again.
+
 Data providers retry a failed request 3 times, then show an error with a
 Retry button. An unknown run or a rejected token is never retried.
 
@@ -419,6 +430,11 @@ SOLITON_TEST_SERVER=http://127.0.0.1:8000 \
 SOLITON_TEST_TOKEN=$(soliton-server --show-token) \
 flutter test test/server_contract_test.dart
 ```
+
+GitHub runs all of this on every push and pull request
+(`.github/workflows/tests.yml`): the analyzer, the app's tests, the server's
+on SQLite and PostgreSQL, the logger's, and the app against a real server
+holding a demo run. A release waits for the same tests.
 
 ### Common changes
 

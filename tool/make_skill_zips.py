@@ -1,6 +1,7 @@
 """Builds the skills the app offers for download (Settings → Agents) from
 skills/: one zip for Claude (Claude Code) and one for ChatGPT (Codex), each
-holding a `soliton/` folder to unzip into the agent's skills folder.
+holding a `soliton/` folder to unzip into the agent's skills folder. Copies
+scripts/monitor_solver.py from the Claude skill to the other one first.
 
 Run it after changing a skill:
 
@@ -9,6 +10,7 @@ Run it after changing a skill:
 logger/tests/test_skill_zips.py fails while a zip differs from skills/.
 """
 
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -21,6 +23,10 @@ ZIPS = {
     "soliton-skill-claude.zip": ROOT / "skills" / "claude-code" / "soliton",
     "soliton-skill-chatgpt.zip": ROOT / "skills" / "codex" / "soliton",
 }
+
+# Both skills carry the same wrapper: it is edited here, and copied from here.
+WRAPPER = ZIPS["soliton-skill-claude.zip"] / "scripts" / "monitor_solver.py"
+WRAPPER_COPIES = [ZIPS["soliton-skill-chatgpt.zip"] / "scripts" / "monitor_solver.py"]
 
 
 def skill_files(folder):
@@ -51,6 +57,8 @@ def build(folder, target):
 
 
 def main():
+    for copy in WRAPPER_COPIES:
+        shutil.copyfile(WRAPPER, copy)
     OUT.mkdir(parents=True, exist_ok=True)
     for name, folder in ZIPS.items():
         build(folder, OUT / name)

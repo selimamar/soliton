@@ -1,4 +1,4 @@
-"""Metric curves kept in memory between requests.
+"""Metric curves, and layers' curves, kept in memory between requests.
 
 The runs list draws every run's loss, and sweeps and the overview compare
 every run's best value. Read from the database each time, that is every
@@ -14,6 +14,7 @@ read before that is then read again.
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 from array import array
@@ -22,14 +23,15 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from itertools import groupby
 from typing import NamedTuple, Optional
 
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import Text, and_, cast, or_, select, text
 from sqlalchemy.orm import Session
 
-from .db import MetricPointRow
-from .floats import from_columns, sample_indices
+from .db import LayerPointRow, MetricPointRow
+from .floats import decode_float, from_columns, sample_indices
 
 PREVIEW_POINTS = 60
 KEPT_POINTS = 4_000_000  # In whole curves, 16 bytes each: 64 MB.
+KEPT_LAYER_VALUES = 3_000_000  # In layers' curves, 16 bytes each: 48 MB.
 _RUNS_PER_QUERY = 25  # Whole curves read at once.
 _CURVES_PER_QUERY = 50  # Curves whose new points are read at once.
 
@@ -244,3 +246,88 @@ class SeriesCache:
         kept = self._series.pop(key, None)
         if kept is not None:
             self._points -= len(kept[1])
+
+
+LayerCurves = Mapping[str, Mapping[str, Series]]  # layer -> statistic -> curve
+
+
+class LayerCache:
+    """The layers' curves of the runs last looked at. A live run's Layers tab
+    asks again every few seconds: only the steps added since are read.
+
+    Used as [SeriesCache]: writes are announced after their commit, and what
+    was read before an announcement isn't kept."""
+
+    def __init__(self, kept_values: int = KEPT_LAYER_VALUES) -> None:
+        self._kept_values = kept_values
+        self._lock = threading.Lock()
+        self._writes = 0
+        self._versions: dict[str, int] = {}
+        # run id -> (version, its last step, curves, how many values), the
+        # least recently used first.
+        self._runs: OrderedDict[str, tuple[int, int, LayerCurves, int]] = OrderedDict()
+        self._values = 0
+
+    def changed(self, run_id: str, first_step: Optional[int] = None) -> None:
+        """Call after committing layer points of [run_id]: the lowest step
+        written, or None when anything may have changed or gone."""
+        with self._lock:
+            self._writes += 1
+            self._versions[run_id] = self._writes
+            kept = self._runs.get(run_id)
+            # Written over: read it all again, not just what follows.
+            if kept is not None and (first_step is None or first_step <= kept[1]):
+                self._forget(run_id)
+
+    def curves(self, session: Session, run_id: str, layers: Sequence[str]) -> LayerCurves:
+        """Every curve of [layers], all the run has."""
+        with self._lock:
+            version = self._versions.get(run_id, 0)
+            kept = self._runs.get(run_id)
+            if kept is not None:
+                self._runs.move_to_end(run_id)
+                if kept[0] == version:
+                    return kept[2]
+        last, known = (kept[1], kept[2]) if kept is not None else (None, {})
+        query = select(LayerPointRow.layer, LayerPointRow.step, cast(LayerPointRow.values, Text)).where(
+            LayerPointRow.run_id == run_id)
+        if last is not None:
+            # By layer: the key is (run, layer, step).
+            query = query.where(LayerPointRow.layer.in_(layers), LayerPointRow.step > last)
+        rows = session.execute(query.order_by(LayerPointRow.layer, LayerPointRow.step)).all()
+        # As one JSON text: decoding each point's own takes twice as long.
+        decoded = json.loads(f"[{','.join(values for _, _, values in rows)}]")
+        added: dict[str, dict[str, Series]] = defaultdict(lambda: defaultdict(Series.empty))
+        for (layer, step, _), values in zip(rows, decoded):
+            curves = added[layer]
+            for key, value in values.items():
+                if value is not None:
+                    curves[key].steps.append(step)
+                    curves[key].values.append(decode_float(value))
+        # New ones, never the kept changed: another request may hold them.
+        merged = {layer: dict(curves) for layer, curves in known.items()}
+        for layer, curves in added.items():
+            before = merged.setdefault(layer, {})
+            for key, series in curves.items():
+                before[key] = before[key].followed_by(series) if key in before else series
+        steps = [step for _, step, _ in rows]
+        self._keep(run_id, version, max(steps, default=last), merged)
+        return merged
+
+    def _keep(self, run_id: str, version: int, last: Optional[int], curves: LayerCurves) -> None:
+        size = sum(len(series) for layer in curves.values() for series in layer.values())
+        if last is None or size > self._kept_values:
+            return
+        with self._lock:
+            if self._versions.get(run_id, 0) != version:
+                return
+            self._forget(run_id)
+            self._runs[run_id] = (version, last, curves, size)
+            self._values += size
+            while self._values > self._kept_values:
+                self._forget(next(iter(self._runs)))
+
+    def _forget(self, run_id: str) -> None:
+        kept = self._runs.pop(run_id, None)
+        if kept is not None:
+            self._values -= kept[3]

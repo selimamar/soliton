@@ -7,7 +7,8 @@
 #   - Soliton-<version>.apk: the Android app, only if the release key is set
 #     up as repository secrets (below); otherwise this part is skipped,
 # attaches them to a GitHub Release, and updates the Homebrew cask in
-# selimamar/homebrew-tap if a token for it is set up.
+# selimamar/homebrew-tap if a token for it is set up. The tests (tests.yml)
+# run beside the builds, and nothing is published unless they pass.
 #
 # Repository secrets (Settings → Secrets and variables → Actions), all
 # optional:
@@ -28,7 +29,7 @@ permissions:
   contents: read
 
 env:
-  FLUTTER_VERSION: "3.50.0"
+  FLUTTER_VERSION: "3.50.0" # the same as in tests.yml
 
 jobs:
   version:
@@ -46,6 +47,11 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests
+    needs: version
+    uses: ./.github/workflows/tests.yml
 
   mac:
     name: Mac app
@@ -153,7 +159,7 @@ jobs:
 
   release:
     name: Publish the release
-    needs: [version, mac, android]
+    needs: [version, tests, mac, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

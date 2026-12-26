@@ -14,6 +14,7 @@ import '../../shared/widgets/connection_banner.dart';
 import '../../shared/widgets/delete_dialog.dart';
 import '../../shared/widgets/group_order.dart';
 import '../../shared/widgets/picking_app_bar.dart';
+import '../../shared/widgets/spaced_list_view.dart';
 import '../../shared/widgets/stat_tile.dart';
 import 'dataset_order.dart';
 
@@ -133,58 +134,44 @@ class _DatasetsList extends ConsumerWidget {
     };
     return RefreshIndicator(
       onRefresh: () => ref.refresh(datasetsProvider.future),
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+      child: CenteredListView(
         children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ListSearchField(
-                    provider: datasetSearchProvider,
-                    hint: 'Search name, source, host, path…',
-                  ),
-                  if (picked == null) const ConnectionBanner(),
-                  const SizedBox(height: 12),
-                  StatStrip(
-                    stats: [
-                      ('Datasets', formatInt(found.length)),
-                      ('Stored', formatBytes(bytes)),
-                      ('On', hosts.length == 1 ? hosts.single : '${hosts.length} systems'),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  if (found.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
-                      child: Text(
-                        'No datasets match "${query.trim()}"',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  if (grouping == DatasetGrouping.none)
-                    for (final d in ordered) card(d)
-                  else
-                    for (final group in groupDatasets(ordered, grouping)) ...[
-                      GroupHeader(
-                        label: group.label,
-                        count: countOf(group.items.length, 'dataset', 'datasets'),
-                        isRest: group.isRest,
-                        collapsed: collapsed.contains(CollapsedGroups.keyOf(grouping, group.label)),
-                        onTap: () => ref
-                            .read(collapsedDatasetGroupsProvider.notifier)
-                            .toggle(CollapsedGroups.keyOf(grouping, group.label)),
-                      ),
-                      const SizedBox(height: 8),
-                      if (!collapsed.contains(CollapsedGroups.keyOf(grouping, group.label)))
-                        for (final d in group.items) card(d),
-                    ],
-                ],
-              ),
-            ),
+          ListSearchField(
+            provider: datasetSearchProvider,
+            hint: 'Search name, source, host, path…',
           ),
+          if (picked == null) const ConnectionBanner(),
+          const SizedBox(height: 12),
+          StatStrip(
+            stats: [
+              ('Datasets', formatInt(found.length)),
+              ('Stored', formatBytes(bytes)),
+              ('On', hosts.length == 1 ? hosts.single : '${hosts.length} systems'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (found.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
+              child: Text('No datasets match "${query.trim()}"', textAlign: TextAlign.center),
+            ),
+          if (grouping == DatasetGrouping.none)
+            for (final d in ordered) card(d)
+          else
+            for (final group in groupDatasets(ordered, grouping)) ...[
+              GroupHeader(
+                label: group.label,
+                count: countOf(group.items.length, 'dataset', 'datasets'),
+                isRest: group.isRest,
+                collapsed: collapsed.contains(CollapsedGroups.keyOf(grouping, group.label)),
+                onTap: () => ref
+                    .read(collapsedDatasetGroupsProvider.notifier)
+                    .toggle(CollapsedGroups.keyOf(grouping, group.label)),
+              ),
+              const SizedBox(height: 8),
+              if (!collapsed.contains(CollapsedGroups.keyOf(grouping, group.label)))
+                for (final d in group.items) card(d),
+            ],
         ],
       ),
     );

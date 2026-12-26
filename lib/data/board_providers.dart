@@ -344,10 +344,18 @@ RunRepository _pooledRuns(List<BoardPlace> places) => switch (places) {
 final boardRunsProvider = FutureProvider<List<Run>>((ref) async {
   final places = ref.watch(boardPlacesProvider);
   if (places.isEmpty) return const [];
-  ref.listen(allRunsProvider, (_, next) {
-    if (next.hasValue && !next.isLoading) ref.invalidateSelf();
+  final list = ref.watch(serversProvider);
+  ref.listen(allRunsProvider, (previous, next) {
+    // Not the first list, which is awaited below.
+    final first = previous == null || (!previous.hasValue && !previous.hasError);
+    if (!first && next.hasValue && !next.isLoading) ref.invalidateSelf();
   });
-  return _pooledRuns(places).fetchRuns();
+  // What the runs list has already isn't asked for again.
+  final shown = ref.read(allRunsProvider.future);
+  if (list.showsAll || places.first.server == null) return shown;
+  shown.ignore(); // Its error counts below, if its server is on the board.
+  return CombinedRunRepository([for (final p in places) (p.server!, p.runs)])
+      .fetchRunsUsing((server, runs) => server.id == list.currentId ? shown : runs.fetchRuns());
 }, retry: retryDataRequest);
 
 /// Every server's datasets, for linking them to cards.

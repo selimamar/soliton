@@ -176,7 +176,8 @@ step training was at (not against time).
 - **Samples** and **shape**: the first dimension, and the rest, of the
   largest array in the largest file (or the sum of the splits you gave).
 - **Size**: the file, or everything in the folder.
-- **Range** of each variable: min to max over its first 64 samples.
+- **Range** of each variable: min to max over its first 64 samples (fewer if they are
+  large).
 - **Fingerprint**: a hash of each file's path, size and modification time,
   so it changes when the files do.
 
@@ -244,9 +245,10 @@ step training was at (not against time).
   never crashed); "5×" is whole from 3× up, one decimal below. The board
   column shows the furthest along column with cards ("2 running", "1 to
   do", "3 ideas"), or "Done" when every card is done.
-- **Storage**: each run's size is an estimate (about 100 bytes per curve
-  point, plus what fields, pictures and output take). Thinning an ended
-  run keeps 1,000 points per curve and the latest field and picture.
+- **Storage**: each run's size is an estimate (about 50 bytes per
+  curve point, 100 on PostgreSQL, plus what fields, pictures and output
+  take). Thinning an ended run keeps 1,000 points per curve and the latest
+  field and picture.
 - **Farm**: an animal grows with its model's parameter count, on a log
   scale: everything up to about 400k parameters is smallest, 400M and up
   biggest. The pasture holds about one animal per 70 × 70 points (at least

@@ -31,6 +31,9 @@ class FakeServer {
   var tokensRotated = 0;
   var requests = 0;
 
+  /// The query of each request for the runs list.
+  final listed = <Map<String, String>>[];
+
   /// The bodies of the edits (PATCH requests) it received.
   final edits = <Map<String, Object?>>[];
 
@@ -236,10 +239,13 @@ class FakeServer {
                 },
           ],
         }),
-        ['runs'] => _json([
-          for (final run in await _data.fetchRuns())
-            if (runIds.contains(run.id) && !_deleted.contains(run.id)) run.toJson(),
-        ]),
+        ['runs'] => await () async {
+          listed.add(request.url.queryParameters);
+          return _json([
+            for (final run in await _data.fetchRuns())
+              if (runIds.contains(run.id) && !_deleted.contains(run.id)) run.toJson(),
+          ]);
+        }(),
         ['runs', final id] => _json((await _run(id)).toJson()),
         ['runs', final id, 'metrics'] => _json([
           for (final series in (await _data.fetchMetrics((await _run(id)).id)).values)

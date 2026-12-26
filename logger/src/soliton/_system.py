@@ -317,6 +317,10 @@ def _command(args: List[str]) -> Optional[str]:
 # Sampling ---------------------------------------------------------------------
 
 
+GPU_ATTEMPTS = 3
+"""nvidia-smi failing this many times in a row isn't asked again."""
+
+
 class SystemMonitor(threading.Thread):
     """Every [interval] seconds, measures GPUs, memory and CPU and hands the
     values (named like "system/gpu.0.utilization") to [emit]."""
@@ -328,7 +332,8 @@ class SystemMonitor(threading.Thread):
         self._interval = interval
         self._env = env
         self._stopped = threading.Event()
-        self._gpus = True  # Until nvidia-smi says otherwise.
+        self._gpus = True  # Until there turns out to be no (working) nvidia-smi.
+        self._gpu_failures = 0  # In a row.
         self._cgroup = Cgroup.find(env)
         self._process = _ProcessUsage()
         self._limit = self._cgroup.memory_limit() if self._cgroup else None
@@ -361,8 +366,13 @@ class SystemMonitor(threading.Thread):
         fields = ["index", "uuid", "memory.total", *GPU_FIELDS]
         text = run_nvidia_smi(fields)
         if text is None:
-            self._gpus = False
+            # Once may be a busy node (it times out); a machine without GPUs
+            # says so every time.
+            self._gpu_failures += 1
+            self._gpus = (self._gpu_failures < GPU_ATTEMPTS
+                          and shutil.which("nvidia-smi") is not None)
             return
+        self._gpu_failures = 0
         for i, gpu in enumerate(visible_gpus(parse_nvidia_smi(text, fields), self._env)):
             for field, name in GPU_FIELDS.items():
                 value = _number(gpu.get(field))

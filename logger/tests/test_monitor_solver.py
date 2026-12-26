@@ -222,8 +222,7 @@ def test_a_source_that_stops_does_not_hold_the_others_back(tmp_path):
 
 def test_the_codex_skill_carries_the_same_wrapper():
     """Each skill is installed on its own, so each has a copy: keep them equal.
-    After changing the wrapper: cp skills/claude-code/soliton/scripts/monitor_solver.py
-    skills/codex/soliton/scripts/"""
+    After changing the wrapper: .venv/bin/python tool/make_skill_zips.py"""
     codex = ROOT / "skills" / "codex" / "soliton" / "scripts" / "monitor_solver.py"
     assert codex.read_bytes() == SCRIPT.read_bytes()
 

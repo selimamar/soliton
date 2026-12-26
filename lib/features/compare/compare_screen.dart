@@ -23,7 +23,7 @@ import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/spaced_list_view.dart';
 import '../../shared/widgets/exportable.dart';
 import '../../shared/widgets/status_chip.dart';
-import '../run_detail/widgets/field_heatmap.dart';
+import '../run_shared/fields/field_heatmap.dart';
 import 'settings_diff.dart';
 
 /// Two or more runs side by side: a summary, then their loss and accuracy

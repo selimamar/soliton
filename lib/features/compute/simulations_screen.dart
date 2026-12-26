@@ -15,6 +15,7 @@ import '../../shared/widgets/connection_banner.dart';
 import '../../shared/widgets/delete_dialog.dart';
 import '../../shared/widgets/group_order.dart';
 import '../../shared/widgets/picking_app_bar.dart';
+import '../../shared/widgets/spaced_list_view.dart';
 import '../../shared/widgets/sparkline.dart';
 import '../../shared/widgets/status_chip.dart';
 import '../runs_list/run_groups.dart';
@@ -160,49 +161,36 @@ class _SimulationsList extends ConsumerWidget {
     );
     return RefreshIndicator(
       onRefresh: () => ref.refresh(allRunsProvider.future),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: CenteredListView(
+        top: 0,
         children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SizedBox(height: 8),
-                  ListSearchField(
-                    provider: simulationSearchProvider,
-                    hint: 'Search name, project, host…',
-                  ),
-                  StatusFilterBar(
-                    runs: found,
-                    selected: filter,
-                    onSelected: ref.read(simulationFilterProvider.notifier).select,
-                  ),
-                  if (picked == null) const ConnectionBanner(),
-                  const SizedBox(height: 12),
-                  if (shown.isEmpty) _NoMatch(query: query),
-                  if (grouping == RunGrouping.none)
-                    for (final s in shown) card(s)
-                  else
-                    for (final group in groupRuns(shown, grouping)) ...[
-                      GroupHeader(
-                        label: group.label,
-                        count: countOf(group.runs.length, 'simulation', 'simulations'),
-                        isRest: group.isRest,
-                        collapsed: collapsed.contains(CollapsedGroups.keyOf(grouping, group.label)),
-                        onTap: () => ref
-                            .read(collapsedSimulationGroupsProvider.notifier)
-                            .toggle(CollapsedGroups.keyOf(grouping, group.label)),
-                      ),
-                      const SizedBox(height: 8),
-                      if (!collapsed.contains(CollapsedGroups.keyOf(grouping, group.label)))
-                        for (final s in group.runs) card(s),
-                    ],
-                ],
-              ),
-            ),
+          const SizedBox(height: 8),
+          ListSearchField(provider: simulationSearchProvider, hint: 'Search name, project, host…'),
+          StatusFilterBar(
+            runs: found,
+            selected: filter,
+            onSelected: ref.read(simulationFilterProvider.notifier).select,
           ),
+          if (picked == null) const ConnectionBanner(),
+          const SizedBox(height: 12),
+          if (shown.isEmpty) _NoMatch(query: query),
+          if (grouping == RunGrouping.none)
+            for (final s in shown) card(s)
+          else
+            for (final group in groupRuns(shown, grouping)) ...[
+              GroupHeader(
+                label: group.label,
+                count: countOf(group.runs.length, 'simulation', 'simulations'),
+                isRest: group.isRest,
+                collapsed: collapsed.contains(CollapsedGroups.keyOf(grouping, group.label)),
+                onTap: () => ref
+                    .read(collapsedSimulationGroupsProvider.notifier)
+                    .toggle(CollapsedGroups.keyOf(grouping, group.label)),
+              ),
+              const SizedBox(height: 8),
+              if (!collapsed.contains(CollapsedGroups.keyOf(grouping, group.label)))
+                for (final s in group.runs) card(s),
+            ],
         ],
       ),
     );
@@ -242,12 +230,10 @@ class SimulationCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final now = ref.watch(clockProvider);
     final run = simulation;
     final sim = run.simulation!;
     final failed = run.status == RunStatus.crashed;
     final muted = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
-    final summary = describeSimulation(run, now);
 
     final selection = ref.read(simulationSelectionProvider.notifier);
     // One focus stop that says whether it's picked.
@@ -307,14 +293,12 @@ class SimulationCard extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Expanded(
-                        child: Text(
-                          summary,
+                        child: _Summary(
+                          run,
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontFeatures: AppText.tabular,
                             color: failed ? scheme.error : scheme.onSurface,
                           ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       if (sim.preview.length > 1) ...[
@@ -361,4 +345,21 @@ class SimulationCard extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Where a simulation is, kept current by [clockProvider]. Only this line
+/// rebuilds on each tick, not the whole card.
+class _Summary extends ConsumerWidget {
+  const _Summary(this.run, {this.style});
+
+  final Run run;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Text(
+    describeSimulation(run, ref.watch(clockProvider)),
+    style: style,
+    maxLines: 2,
+    overflow: TextOverflow.ellipsis,
+  );
 }

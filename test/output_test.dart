@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:soliton/data/api_run_repository.dart';
 import 'package:soliton/data/services/server_connection.dart';
 import 'package:soliton/data/services/settings_store.dart';
-import 'package:soliton/features/run_detail/widgets/output_card.dart';
+import 'package:soliton/features/run_shared/output_card.dart';
 import 'package:soliton/models/run_output.dart';
 
 import 'fake_server.dart';

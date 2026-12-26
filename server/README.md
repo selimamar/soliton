@@ -58,8 +58,8 @@ All from environment variables:
 
 ## Storage
 
-The server keeps everything a run logged: about 100 bytes per logged value,
-more for layer statistics, and the size of each field snapshot (a 2D one is
+The server keeps everything a run logged: about 50 bytes per logged value
+(100 on PostgreSQL), more for layer statistics, and the size of each field snapshot (a 2D one is
 50 to 100 KB). Raw data never comes here, so it stays small next to what a
 computation writes, but long runs logging every step, or many field
 snapshots, add up. The app's **Settings → Storage** shows the database's
@@ -190,7 +190,7 @@ compares their costs. In short:
   `.slugignore`.
 
 Run a single process: live updates are pushed from memory, and recently read
-curves are kept in it (up to about 65 MB), so several workers wouldn't see
+curves are kept in it (up to about 115 MB), so several workers wouldn't see
 each other's changes. Nothing else should write to the database while the
 server runs. Tables are created, and existing
 databases upgraded, on startup ([Database migrations](#database-migrations)).
@@ -330,7 +330,7 @@ clients that accept it (backup downloads excepted).
 | `POST /api/token/rotate` | A new main token, `{"token": ..., "revoked": {...}}`, shown this once; the old one stops working. Body `{"revokeOthers": true}` (optional): every agent token and the job token too |
 | `POST /api/job-token` | Makes a new job token (replacing any), `{"token": ...}`, shown this once |
 | `DELETE /api/job-token` | Removes the job token |
-| `GET /api/runs?status=` | All runs (or those with that status), newest first, each with a 60-point loss preview and only its model's class and parameters (`architecture` with all layers as one; `GET /api/runs/{id}` has its layers and network diagram). Job token: `status=queued` only |
+| `GET /api/runs?status=&scripts=true` | All runs (or those with that status), newest first, each with a 60-point loss preview and only its model's class and parameters (`architecture` with all layers as one; `GET /api/runs/{id}` has its layers and network diagram). `scripts=false`, as the app asks, leaves out each run's job script and packages. Job token: `status=queued` only |
 | `GET /api/runs/{id}` | One run (404 if unknown) |
 | `PUT /api/runs/{id}` | Creates or updates a run's description (the logger does this). `queued: true` for a job still waiting (`soliton sbatch`); with `updateOnly: true`, 404 instead of creating it. Job token too |
 | `POST /api/runs/{id}/stop` | Asks a live run to stop (the app's Stop button); 409 if it isn't live. Its logger's next upload hears `{"stop": true}` |
@@ -542,6 +542,24 @@ dead connection (one that never closed: the computer slept, the network
 changed), as it does 30 s when it comes back on screen, then reconnects and
 refreshes everything it shows. Interactive API docs are at `/docs` while the server runs.
 
+## Code layout
+
+```
+src/soliton_server/
+  app.py          creates the app: settings, startup, background checks
+  auth.py         who may do what: main, job and agent tokens, failed attempts
+  middleware.py   compression, the request size limit
+  routes/         the API's addresses, a file per subject (runs, storage, datasets, board, ...)
+  store/          what those do to the database: class Store, a file per subject
+    briefs.py     what the runs list says of each run, kept in memory
+  agents.py       agent tokens, activity and suggested runs
+  series.py       curves kept in memory, and choosing which points to show
+  db.py           the tables
+  migrations.py   bringing older databases up to date
+  schemas.py      what requests and answers look like
+  live.py, notify.py, backup.py, config.py, cli.py
+```
+
 ## Database migrations
 
 Updating the server keeps everything already stored. On every start it
@@ -551,6 +569,14 @@ in a `schema_version` table. A database from before migrations existed counts
 as version 0. A database a newer server already upgraded is refused, with a
 message to update the server, rather than used with a layout this one doesn't
 know.
+
+SQLite databases made before metric and layer points were stored by their key
+are also rewritten once, on the first start after the update: about half the
+size, in seconds for millions of points. The server answers once it is done.
+It needs free disk space of twice the database's size; without it, or if
+anything goes wrong, the database stays as it was, works as before, and the
+next start tries again. Older servers can still open the rewritten file.
+PostgreSQL is left alone.
 
 To change an existing table: change its model in `db.py`, and append a
 `Migration` with the next version doing the same to existing databases (for
@@ -562,6 +588,10 @@ Never edit or reorder released migrations. A new table needs none.
 ```bash
 source env.sh && pytest server/tests
 ```
+
+(`pytest` alone, in the repository's root, runs the logger's tests too.)
+The API's tests are in a file per subject (`test_runs_api.py`,
+`test_storage_api.py`, ...) and share `helpers.py`.
 
 Each API test runs on SQLite and on PostgreSQL. PostgreSQL comes from the
 `pgserver` package in `.venv`; if it can't start (on macOS this happens when

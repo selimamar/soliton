@@ -19,6 +19,7 @@ import '../../shared/formatters.dart';
 import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/spaced_list_view.dart';
+import '../../shared/widgets/confirm_dialog.dart';
 
 /// The servers the Storage screen covers: the one shown, or each saved one
 /// in "All servers".
@@ -215,7 +216,8 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
   }
 
   Future<void> _thinRun(RunStorage run, int thinPoints) async {
-    if (!await _confirm(
+    if (!await confirm(
+      context,
       title: 'Thin out ${run.name}?',
       message:
           'Each curve keeps ${formatInt(thinPoints)} points (as many as its charts show) and '
@@ -288,7 +290,8 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
   }
 
   Future<void> _compact(StorageReport report) async {
-    if (!await _confirm(
+    if (!await confirm(
+      context,
       title: 'Give the space back?',
       message: report.engine == 'sqlite'
           ? 'Space freed by deleting or thinning runs is reused by new data, but the database '
@@ -327,7 +330,8 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
     final box = buttonContext.findRenderObject() as RenderBox?;
     final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
     final size = report.bytes == null ? '' : ' (about ${formatBytes(report.bytes!)})';
-    if (!await _confirm(
+    if (!await confirm(
+      context,
       title: 'Download a backup?',
       message:
           'A copy of everything ${widget.named ? widget.server.name : 'this server'} stores$size, '
@@ -435,29 +439,8 @@ class _ServerStorageState extends ConsumerState<_ServerStorage> {
 
   void _say(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context).say(text);
   }
-
-  Future<bool> _confirm({
-    required String title,
-    required String message,
-    required String action,
-  }) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true, // Long questions on a short window.
-          title: Text(title),
-          content: Text(message),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
-          ],
-        ),
-      ) ??
-      false;
 }
 
 /// While a backup downloads: the server making its copy, then how much has

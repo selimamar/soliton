@@ -44,6 +44,7 @@ from .db import (
 )
 from .floats import encode_float, from_columns
 from .schemas import AgentNoteIn, AgentTokenIn, BoardCardPatch, SuggestionIn
+from .store import CardNotFound, RunNotFound, Store, SuggestionNotFound, aware, iso
 
 ACTIVITY_KEPT = 1000  # Latest agent actions kept.
 AGENT_NOTES_KEPT = 50  # Latest agent notes kept per run.
@@ -68,7 +69,8 @@ def normalize_provider(text: str | None) -> str:
     return _ALIASES.get(clean, clean[:40])
 
 
-def _token_hash(token: str) -> str:
+def token_hash(token: str) -> str:
+    """SHA-256 of a long random token: enough, without a slow password hash."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -94,12 +96,6 @@ class Agent:
                 "provider": self.provider, "project": self.project}
 
 
-def iso(value: datetime | None) -> str | None:
-    from .store import iso as _iso
-
-    return _iso(value)
-
-
 class AgentStore:
     def __init__(self, sessions: sessionmaker, clock: Callable[[], datetime]):
         self._sessions = sessions
@@ -113,7 +109,7 @@ class AgentStore:
         with self._sessions.begin() as session:
             row = AgentTokenRow(id=secrets.token_hex(6), name=body.name,
                                 provider=normalize_provider(body.provider), project=body.project,
-                                access=body.access, token_hash=_token_hash(token),
+                                access=body.access, token_hash=token_hash(token),
                                 created_at=self._clock())
             session.add(row)
             session.flush()
@@ -147,7 +143,7 @@ class AgentStore:
         """The agent this token was made for, or None."""
         if not token.startswith("sa_"):
             return None
-        hashed = _token_hash(token)
+        hashed = token_hash(token)
         now = self._clock()
         with self._sessions() as session:
             row = session.scalars(select(AgentTokenRow).where(
@@ -157,7 +153,7 @@ class AgentStore:
             agent = Agent(access=row.access, token_id=row.id, name=row.name,
                           provider=row.provider, project=row.project)
             last = row.last_used_at
-        if last is None or _aware(now) - _aware(last) > TOKEN_TOUCH:
+        if last is None or aware(now) - aware(last) > TOKEN_TOUCH:
             with self._sessions.begin() as session:
                 row = session.get(AgentTokenRow, agent.token_id)
                 if row is not None:
@@ -219,8 +215,6 @@ class AgentStore:
     # Agent notes ------------------------------------------------------------
 
     def add_note(self, run_id: str, body: AgentNoteIn, agent: Agent) -> dict:
-        from .store import RunNotFound
-
         with self._sessions.begin() as session:
             run = session.get(RunRow, run_id)
             if run is None:
@@ -251,8 +245,6 @@ class AgentStore:
 
     def card_json(self, session: Session, row: BoardCardRow,
                   assignees: Mapping[str, dict] | None = None) -> dict:
-        from .store import Store
-
         card = Store._card_json(row)
         assignee = (row.info or {}).get("assignee")
         if assignee:
@@ -279,8 +271,6 @@ class AgentStore:
 
     def patch_card(self, card_id: str, patch: BoardCardPatch, agent: Agent) -> dict:
         """An agent's change to a card (see BoardCardPatch)."""
-        from .store import CardNotFound
-
         now = self._clock()
         with self._sessions.begin() as session:
             row = session.get(BoardCardRow, card_id)
@@ -339,8 +329,6 @@ class AgentStore:
     # Suggested runs -------------------------------------------------------------
 
     def suggest(self, body: SuggestionIn, agent: Agent) -> dict:
-        from .store import RunNotFound
-
         with self._sessions.begin() as session:
             project = body.project
             if body.parent is not None:
@@ -376,8 +364,6 @@ class AgentStore:
         on its project's lane, assigned to [assignee] (default: the agent
         that suggested it), with the changes as its checklist. Returns the
         suggestion and the card (None when dismissed)."""
-        from .store import SuggestionNotFound
-
         now = self._clock()
         with self._sessions.begin() as session:
             row = session.get(RunSuggestionRow, suggestion_id)
@@ -420,8 +406,6 @@ class AgentStore:
         """The runs whose settings are closest to [config] (fewest settings
         that differ; ties: newest first), with what differs and how each
         ended, so an agent can see whether something was tried already."""
-        from .store import Store
-
         with self._sessions() as session:
             query = select(RunRow).where(RunRow.status != "queued")
             if project is not None:
@@ -450,8 +434,6 @@ class AgentStore:
         """What the run's monitoring is missing or got wrong, worst first,
         each with what to do about it (`soliton doctor` and the app's
         Monitoring card show these)."""
-        from .store import RunNotFound
-
         now = self._clock()
         with self._sessions() as session:
             row = session.get(RunRow, run_id)
@@ -535,12 +517,12 @@ def run_checks(row: RunRow, system: dict, simulation: dict | None, stop: RunStop
 
     if row.status == "queued":
         return checks
-    started, ended = _aware(row.started_at), _aware(row.ended_at or now)
+    started, ended = aware(row.started_at), aware(row.ended_at or now)
     ran = ended - started
     slurm = system.get("slurm") if isinstance(system.get("slurm"), dict) else {}
     training = simulation is None
     names = set(counts)
-    if stop is not None and row.status == "live" and _aware(now) - _aware(stop.requested_at) > STOP_IGNORED:
+    if stop is not None and row.status == "live" and aware(now) - aware(stop.requested_at) > STOP_IGNORED:
         add("stop-ignored", "warning", "Stop was asked for, and it keeps running",
             "The app's Stop button reaches the script through run.should_stop(), which "
             "this script doesn't seem to check.",
@@ -655,12 +637,6 @@ PROVIDER_NAMES = {"anthropic": "Claude", "openai": "OpenAI", "google": "Gemini",
 def _line(text: str, limit: int = 120) -> str:
     first = " ".join(text.split())
     return first if len(first) <= limit else first[: limit - 1] + "…"
-
-
-def _aware(moment: datetime) -> datetime:
-    from .store import _aware as aware
-
-    return aware(moment)
 
 
 def _token_json(row: AgentTokenRow) -> dict:

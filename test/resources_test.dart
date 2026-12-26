@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:soliton/features/run_detail/resource_fit.dart';
-import 'package:soliton/features/run_detail/system_usage.dart';
-import 'package:soliton/features/run_detail/widgets/resources_card.dart';
+import 'package:soliton/features/run_shared/resource_fit.dart';
+import 'package:soliton/features/run_shared/system_usage.dart';
+import 'package:soliton/features/run_shared/resources_card.dart';
 import 'package:soliton/models/layer_info.dart';
 import 'package:soliton/models/metric_series.dart';
 import 'package:soliton/models/run.dart';

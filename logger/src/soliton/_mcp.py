@@ -28,12 +28,11 @@ import shlex
 import sys
 import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, TextIO, Tuple
 
 from ._agent import agent_headers, agent_info, provider_name
-from ._util import urlopen
+from ._util import api_request, urlopen
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")  # Newest first.
 AGENT_FILE = "~/.soliton_agent_env"
@@ -121,14 +120,9 @@ class Api:
     def request(self, method: str, path: str, params: Optional[Dict[str, Any]] = None,
                 body: Any = None) -> Any:
         query = {k: v for k, v in (params or {}).items() if v is not None}
-        url = self.server + path + ("?" + urllib.parse.urlencode(query) if query else "")
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(url, data=data, method=method, headers={
-            "Authorization": f"Bearer {self._token}", "User-Agent": "soliton-mcp",
-            "Accept": "application/json",
-            **({"Content-Type": "application/json"} if data is not None else {}),
-            **self._headers,
-        })
+        request = api_request(self.server, path, self._token, method=method, params=query,
+                              data=None if body is None else json.dumps(body).encode(),
+                              headers=self._headers, agent="soliton-mcp")
         try:
             with urlopen(request, timeout=self._timeout) as response:
                 raw = response.read()

@@ -9,7 +9,9 @@ import 'package:soliton/data/providers.dart';
 import 'package:soliton/data/services/live_updates.dart';
 import 'package:soliton/data/services/settings_store.dart';
 import 'package:soliton/data/services/token_store.dart';
+import 'package:soliton/models/metric_series.dart';
 import 'package:soliton/models/run.dart';
+import 'package:soliton/models/run_insights.dart';
 
 import 'fake_server.dart';
 
@@ -26,6 +28,22 @@ class CountingRepository extends MockRunRepository {
     runsFetched++;
     await Future<void>.delayed(listDelay);
     return super.fetchRuns();
+  }
+
+  var metricsFetched = 0, latestFetched = 0;
+  var metricsDelay = Duration.zero;
+
+  @override
+  Future<Map<String, MetricSeries>> fetchMetrics(String runId) async {
+    metricsFetched++;
+    await Future<void>.delayed(metricsDelay);
+    return super.fetchMetrics(runId);
+  }
+
+  @override
+  Future<Map<String, Map<String, LatestMetric>>> fetchLatestMetrics(List<String> names) {
+    latestFetched++;
+    return super.fetchLatestMetrics(names);
   }
 }
 
@@ -158,6 +176,48 @@ void main() {
     expect(repository.runsFetched, 2, reason: 'one load, then one reload after it');
     repository.listDelay = Duration.zero;
     await tester.pump(const Duration(seconds: 30)); // Lets the loads still on the way end.
+    await done(tester);
+  });
+
+  testWidgets('slow metrics still arrive while their run keeps changing', (tester) async {
+    repository.metricsDelay = const Duration(seconds: 3);
+    final container = loggedIn();
+    final metrics = runMetricsProvider('resnet50-cifar');
+    container.listen(metrics, (_, _) {});
+    await tester.pump();
+    final socket = sockets.opened.single..push({'type': 'ready'});
+    for (var second = 0; second < 10; second++) {
+      socket.push(change('resnet50-cifar', 'updated'));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(container.read(metrics).hasValue, isTrue);
+    expect(repository.metricsFetched, inInclusiveRange(3, 4), reason: 'one after the other');
+
+    // The last change isn't lost, and then it stops asking.
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump(const Duration(seconds: 10));
+    final fetched = repository.metricsFetched;
+    await tester.pump(const Duration(seconds: 10));
+    expect(repository.metricsFetched, fetched);
+    expect(container.read(metrics).isLoading, isFalse);
+    await done(tester);
+  });
+
+  testWidgets('the latest metrics reload with the list, not at every change', (tester) async {
+    final container = loggedIn()..listen(latestMetricsProvider('train/loss'), (_, _) {});
+    await tester.pump();
+    final socket = sockets.opened.single..push({'type': 'ready'});
+    await tester.pump();
+    expect(repository.latestFetched, 1);
+    for (var i = 0; i < 4; i++) {
+      socket.push(change('resnet50-cifar', 'updated'));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(repository.latestFetched, 2, reason: 'once in the first 5 seconds');
+    await tester.pump(LiveUpdates.listInterval);
+    await tester.pump(LiveUpdates.refreshDelay);
+    expect(repository.latestFetched, 3, reason: 'the later changes are not lost');
+    expect(container.read(latestMetricsProvider('train/loss')).hasValue, isTrue);
     await done(tester);
   });
 

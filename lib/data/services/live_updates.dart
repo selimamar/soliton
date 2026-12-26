@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../agent_providers.dart';
@@ -168,8 +169,8 @@ class _Link {
 class LiveUpdates extends Notifier<LiveStatus> {
   static const refreshDelay = Duration(milliseconds: 750);
 
-  /// The runs list (every run, so the largest answer) reloads at most this
-  /// often while runs keep changing, and never while it is still loading:
+  /// The runs list (every run, so the largest answer) and every run's latest
+  /// metrics reload at most this often while runs keep changing, and never while it is still loading:
   /// a reload started over an unfinished one would cancel it, and on a
   /// busy server the first load would then never finish.
   static const listInterval = Duration(seconds: 5);
@@ -187,7 +188,7 @@ class LiveUpdates extends Notifier<LiveStatus> {
 
   var _links = <_Link>[];
   Timer? _refreshTimer;
-  final _changedRuns = <String>{};
+  final _changed = <ProviderOrFamily>{}; // To reload, once their last load is done.
   var _refreshList = false;
   Timer? _listCooldown; // Running: the list reloaded less than [listInterval] ago.
   var _generation = 0; // Ignores sockets from a previous set of connections.
@@ -366,7 +367,7 @@ class LiveUpdates extends Notifier<LiveStatus> {
     final raw = message['runId'];
     if (raw is! String) return;
     final runId = link.id(raw);
-    _changedRuns.add(runId);
+    _changed.addAll([for (final provider in liveRunProviders) provider(runId)]);
     _scheduleRefresh(list: true);
     // Datasets list the runs that used them.
     if (message['event'] == 'deleted') ref.invalidate(datasetsProvider);
@@ -392,24 +393,15 @@ class LiveUpdates extends Notifier<LiveStatus> {
   void _refreshEverything() {
     _refreshTimer?.cancel();
     _refreshTimer = null;
-    _changedRuns.clear();
+    _changed.clear();
     _refreshList = false;
+    liveRunProviders.forEach(ref.invalidate);
     ref
       ..invalidate(allRunsProvider)
       ..invalidate(latestMetricsProvider)
-      ..invalidate(runProvider)
-      ..invalidate(runMetricsProvider)
-      ..invalidate(layerStatsProvider)
-      ..invalidate(layerGradNormsProvider)
-      ..invalidate(fieldsProvider)
-      ..invalidate(imagesProvider)
-      ..invalidate(evalsProvider)
-      ..invalidate(curvesProvider)
-      ..invalidate(runOutputProvider)
       ..invalidate(datasetsProvider)
       ..invalidate(datasetProvider)
       ..invalidate(boardProvider)
-      ..invalidate(runChecksProvider)
       ..invalidate(agentTokensProvider)
       ..invalidate(agentActivityProvider)
       ..invalidate(suggestionsProvider);
@@ -423,20 +415,13 @@ class LiveUpdates extends Notifier<LiveStatus> {
   void _refresh() {
     _refreshTimer = null;
     if (_refreshList) _refreshListSoon();
-    if (_changedRuns.isNotEmpty) ref.invalidate(latestMetricsProvider);
-    for (final runId in _changedRuns) {
-      ref.invalidate(runProvider(runId));
-      ref.invalidate(runMetricsProvider(runId));
-      ref.invalidate(layerStatsProvider(runId));
-      ref.invalidate(layerGradNormsProvider(runId));
-      ref.invalidate(fieldsProvider(runId));
-      ref.invalidate(imagesProvider(runId));
-      ref.invalidate(evalsProvider(runId));
-      ref.invalidate(curvesProvider(runId));
-      ref.invalidate(runOutputProvider(runId));
-      ref.invalidate(runChecksProvider(runId));
-    }
-    _changedRuns.clear();
+    final loads = ref.read(loadsUnderWayProvider);
+    _changed.removeWhere((provider) {
+      if (loads.has(provider)) return false;
+      ref.invalidate(provider);
+      return true;
+    });
+    if (_changed.isNotEmpty) _refreshTimer ??= Timer(refreshDelay, _refresh);
   }
 
   /// Reloads the runs list now if it may, else as soon as it may.
@@ -449,6 +434,7 @@ class LiveUpdates extends Notifier<LiveStatus> {
     }
     _refreshList = false;
     ref.invalidate(allRunsProvider);
+    _changed.add(latestMetricsProvider);
     _listCooldown = Timer(listInterval, () {
       _listCooldown = null;
       if (_refreshList) _scheduleRefresh(list: true);

@@ -17,7 +17,7 @@ import 'package:soliton/data/services/saved_servers.dart';
 import 'package:soliton/data/services/server_connection.dart';
 import 'package:soliton/data/services/settings_store.dart';
 import 'package:soliton/data/services/token_store.dart';
-import 'package:soliton/features/farm/farm_painter.dart';
+import 'package:soliton/features/farm/farm_drawing.dart';
 import 'package:soliton/models/agent.dart';
 import 'package:soliton/models/board_card.dart';
 import 'package:soliton/models/dataset.dart';

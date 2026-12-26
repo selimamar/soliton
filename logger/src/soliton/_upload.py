@@ -17,12 +17,11 @@ import secrets
 import threading
 import time
 import urllib.error
-import urllib.request
 from collections import deque
 from pathlib import Path
 from typing import Callable, Deque, FrozenSet, Iterator, List, Optional, Tuple
 
-from ._util import dumps, open_private, private_dir, urlopen
+from ._util import api_request, dumps, open_private, private_dir, urlopen
 
 EVENTS_FILE = "events.jsonl"
 STATE_FILE = "upload.json"
@@ -91,19 +90,11 @@ class ApiClient:
 
     def _request(self, method: str, path: str, body: Optional[dict] = None,
                  run_key: Optional[str] = None):
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._token}",
-            "User-Agent": "soliton-logger",
-        }
-        if run_key:
-            headers["X-Run-Key"] = run_key
         try:
-            request = urllib.request.Request(
-                self.server + path,
+            request = api_request(
+                self.server, path, self._token, method=method,
                 data=None if body is None else dumps(body).encode("utf-8", "replace"),
-                method=method,
-                headers=headers,
+                headers={"X-Run-Key": run_key} if run_key else None,
             )
             with urlopen(request, timeout=self._timeout) as response:
                 data = response.read()

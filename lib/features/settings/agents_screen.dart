@@ -19,6 +19,7 @@ import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/spaced_list_view.dart';
 import '../board/card_detail.dart';
 import 'job_token_section.dart' show copySecret;
+import '../../shared/widgets/confirm_dialog.dart';
 
 /// Settings → Agents: a token for each coding agent (Claude Code, Codex,
 /// ...) on each server, to read runs and, with agent access, write notes
@@ -179,9 +180,7 @@ class SkillsCard extends ConsumerWidget {
       message = "Couldn't save the skill. ${describeError(error).message}";
     }
     if (message == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    messenger.say(message);
   }
 }
 
@@ -262,10 +261,7 @@ class _ServerAgents extends ConsumerWidget {
     } on Object catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text("Couldn't make the token. ${describeError(error).message}")),
-          );
+            .say("Couldn't make the token. ${describeError(error).message}");
       }
       return;
     }
@@ -277,30 +273,21 @@ class _ServerAgents extends ConsumerWidget {
   }
 
   Future<void> _delete(BuildContext context, WidgetRef ref, AgentToken token) async {
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Delete the token for ${token.name}?'),
-        content: const Text(
+    final yes = await confirm(
+      context,
+      title: 'Delete the token for ${token.name}?',
+      message:
           "Its agent can't reach the server anymore. Board cards assigned to it stay, shown as "
           'Removed agent.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
-        ],
-      ),
+      action: 'Delete',
+      filled: true,
     );
-    if (yes != true || !context.mounted) return;
+    if (!yes || !context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
       await ref.read(agentActionsProvider).deleteToken(server, token.id);
     } on Object catch (error) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text("Couldn't delete the token. ${describeError(error).message}")),
-        );
+      messenger.say("Couldn't delete the token. ${describeError(error).message}");
     }
   }
 }
@@ -606,9 +593,7 @@ class CommandBox extends StatelessWidget {
             tooltip: 'Copy command',
             onPressed: () {
               Clipboard.setData(ClipboardData(text: command));
-              ScaffoldMessenger.maybeOf(context)
-                ?..hideCurrentSnackBar()
-                ..showSnackBar(const SnackBar(content: Text('Copied the command')));
+              ScaffoldMessenger.maybeOf(context)?.say('Copied the command');
             },
           ),
         ],

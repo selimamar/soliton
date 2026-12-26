@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:soliton/data/mock/mock_run_repository.dart';
 import 'package:soliton/data/mock/mock_runs.dart';
-import 'package:soliton/features/run_detail/system_usage.dart';
+import 'package:soliton/features/run_shared/system_usage.dart';
 import 'package:soliton/models/metric_series.dart';
 import 'package:soliton/models/run.dart';
 import 'package:soliton/models/system_info.dart';

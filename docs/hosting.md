@@ -125,10 +125,9 @@ itself handles HTTPS in front of it.
 In the Heroku dashboard, your app → **Deploy** → **GitHub**: connect the
 repository, then **Enable Automatic Deploys** from `main`. **Wait for CI to
 pass before deploy** holds back a push whose GitHub checks fail, so a broken
-push doesn't replace a working server; it only helps once the repository
-runs its tests on GitHub (today its only workflow builds releases). From
-then on, every push to `main`
-updates the server (a push that changes only the app redeploys it too, which
+push doesn't replace a working server (GitHub runs the tests on every push:
+`.github/workflows/tests.yml`). From then on, every push to `main` updates
+the server (a push that changes only the app redeploys it too, which
 is harmless).
 
 ### Good to know

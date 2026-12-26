@@ -12,7 +12,7 @@ import 'package:soliton/data/services/backup_saver.dart';
 import 'package:soliton/data/services/server_connection.dart';
 import 'package:soliton/data/services/settings_store.dart';
 import 'package:soliton/data/services/token_store.dart';
-import 'package:soliton/features/run_detail/tabs/overview_tab.dart';
+import 'package:soliton/features/run_shared/status_banner.dart';
 import 'package:soliton/features/settings/storage_screen.dart';
 import 'package:soliton/models/run.dart';
 import 'package:soliton/models/storage_report.dart';

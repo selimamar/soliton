@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
@@ -88,9 +89,11 @@ class RunTree {
 
   /// [runs] of one project. [metric] judges better and worse (lower is
   /// better); [metrics]: each run's latest and lowest values;
-  /// [suggestions]: runs agents suggest for it (see [TreeSuggestion]).
+  /// [suggestions]: runs agents suggest for it (see [TreeSuggestion]);
+  /// [links]: those of [runs], if known already.
   factory RunTree.of(
     List<Run> runs, {
+    RunLinks? links,
     String? metric,
     Map<String, Map<String, LatestMetric>> metrics = const {},
     List<PlacedSuggestion> suggestions = const [],
@@ -106,19 +109,12 @@ class RunTree {
       return v != null && v.isFinite ? v : null;
     }
 
+    final parents = (links ?? RunLinks.of(runs)).parents;
+    final byId = {for (final r in byStart) r.id: r};
     final parentOf = <Run, Run?>{};
     final children = <Run, List<Run>>{};
-    for (final (i, r) in byStart.indexed) {
-      Run? parent;
-      var closest = 0;
-      for (final earlier in byStart.take(i)) {
-        final d = settingsDistance(earlier.hyperparameters, r.hyperparameters);
-        if (parent == null || d <= closest) (parent, closest) = (earlier, d);
-      }
-      if (parent != null) {
-        final keys = {...parent.hyperparameters.keys, ...r.hyperparameters.keys}.length;
-        if (keys == 0 || closest * 2 > keys) parent = null;
-      }
+    for (final r in byStart) {
+      final parent = byId[parents[r.id]];
       parentOf[r] = parent;
       if (parent != null) (children[parent] ??= []).add(r);
     }
@@ -197,10 +193,72 @@ class RunTree {
   final List<TreeSuggestion> suggestions;
 }
 
+/// Which run each run of a project grew from: the earlier one with the
+/// closest settings (the latest of those as close), unless more than half
+/// of them differ. Compares every pair of runs, so the slow part of a
+/// [RunTree].
+class RunLinks {
+  RunLinks._(this._runs, this.parents);
+
+  factory RunLinks.of(List<Run> runs) {
+    final byStart = _started(runs).toList()..sort((a, b) => a.startedAt.compareTo(b.startedAt));
+    final parents = <String, String>{};
+    for (final (i, r) in byStart.indexed) {
+      Run? parent;
+      var closest = 0;
+      for (final earlier in byStart.take(i)) {
+        final d = settingsDistance(
+          earlier.hyperparameters,
+          r.hyperparameters,
+          atMost: parent == null ? null : closest,
+        );
+        if (parent == null || d <= closest) (parent, closest) = (earlier, d);
+      }
+      if (parent == null) continue;
+      final keys = {...parent.hyperparameters.keys, ...r.hyperparameters.keys}.length;
+      if (keys > 0 && closest * 2 <= keys) parents[r.id] = parent.id;
+    }
+    return RunLinks._({
+      for (final r in byStart) r.id: (r.startedAt, r.hyperparameters),
+    }, Map.unmodifiable(parents));
+  }
+
+  static Iterable<Run> _started(List<Run> runs) => runs.where((r) => r.status != RunStatus.queued);
+
+  /// What the links came from.
+  final Map<String, (DateTime, Map<String, String>)> _runs;
+
+  /// By run id, its parent's; none for a first run.
+  final Map<String, String> parents;
+
+  /// Whether these are the links of [runs] too: the same ones, started at
+  /// the same times with the same settings.
+  bool fits(List<Run> runs) {
+    var count = 0;
+    for (final r in _started(runs)) {
+      final seen = _runs[r.id];
+      if (seen == null || seen.$1 != r.startedAt || !mapEquals(seen.$2, r.hyperparameters)) {
+        return false;
+      }
+      count++;
+    }
+    return count == _runs.length;
+  }
+}
+
 /// How many settings differ between [a] and [b]; one only one of them has
 /// counts.
-int settingsDistance(Map<String, String> a, Map<String, String> b) =>
-    {...a.keys, ...b.keys}.where((k) => a[k] != b[k]).length;
+/// Past [atMost], it stops counting (and returns some larger number).
+int settingsDistance(Map<String, String> a, Map<String, String> b, {int? atMost}) {
+  var differ = 0;
+  for (final MapEntry(:key, :value) in a.entries) {
+    if (b[key] != value && ++differ > (atMost ?? differ)) return differ;
+  }
+  for (final key in b.keys) {
+    if (!a.containsKey(key) && ++differ > (atMost ?? differ)) return differ;
+  }
+  return differ;
+}
 
 /// What changed from [before] to [after], in [after]'s order, then what it
 /// dropped: "Width 32 → 64", "Dropout 0.1", "no Dropout".
@@ -255,6 +313,10 @@ class RunTreeBoard extends StatefulWidget {
 
 class _RunTreeBoardState extends State<RunTreeBoard> {
   String? _project;
+
+  /// Kept from one live update to the next: hundreds of runs take a while
+  /// to link, and their settings rarely change.
+  RunLinks? _links;
   var _all = false;
 
   @override
@@ -275,8 +337,13 @@ class _RunTreeBoardState extends State<RunTreeBoard> {
       );
     }
     final project = families.firstWhere((p) => p.project == _project, orElse: () => families.first);
+    final known = _links;
+    final links = known != null && known.fits(project.runs)
+        ? known
+        : _links = RunLinks.of(project.runs);
     final tree = RunTree.of(
       project.runs,
+      links: links,
       metric: project.metric,
       metrics: widget.metrics,
       suggestions: RunTreeBoard.suggestionsFor(project, widget.suggestions),

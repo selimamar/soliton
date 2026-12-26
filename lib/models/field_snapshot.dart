@@ -363,8 +363,21 @@ class FieldSnapshot {
 
   /// What to draw of [data] (the prediction, target or error) at [frame]:
   /// a 1D frame as one row; a 2D frame as is; a 3D frame cut across [axis]
-  /// at [index] (axis 0: the plane of axes 1 and 2, and so on).
+  /// at [index] (axis 0: the plane of axes 1 and 2, and so on). The latest
+  /// ones are kept, so a map can tell by its values being the same object
+  /// that it needn't repaint.
   FieldPlane plane(Float32List data, {int frame = 0, int axis = 0, int index = 0}) {
+    final key = (data, frame, axis, index);
+    final plane = _planes.remove(key) ?? _cut(data, frame, axis, index);
+    _planes[key] = plane; // Last, as the latest used.
+    if (_planes.length > _planesKept) _planes.remove(_planes.keys.first);
+    return plane;
+  }
+
+  static const _planesKept = 16;
+  final _planes = <(Float32List, int, int, int), FieldPlane>{};
+
+  FieldPlane _cut(Float32List data, int frame, int axis, int index) {
     final offset = frame * frameSize;
     switch (shape) {
       case [final n]:

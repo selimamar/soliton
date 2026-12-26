@@ -98,10 +98,15 @@ class CombinedRunRepository implements RunRepository {
   }
 
   @override
-  Future<List<Run>> fetchRuns() async {
+  Future<List<Run>> fetchRuns() => fetchRunsUsing((_, repository) => repository.fetchRuns());
+
+  /// [fetchRuns], with [fetch] getting each server's own list.
+  Future<List<Run>> fetchRunsUsing(
+    Future<List<Run>> Function(SavedServer server, RunRepository repository) fetch,
+  ) async {
     final runs = await _fromAll(
       (server, repository) async => [
-        for (final run in await repository.fetchRuns()) tag(server, run),
+        for (final run in await fetch(server, repository)) tag(server, run),
       ],
       onFailed: onUnreachable,
     );

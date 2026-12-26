@@ -330,8 +330,8 @@ class FarmWorld extends ChangeNotifier {
   /// The runs in [openGroup], best first.
   List<FarmDuck> get openMembers => _membersOf(openGroup);
 
-  /// Goes up whenever ducks or eggs come or go, or the selection changes,
-  /// so painters know their semantics (and still pictures) are stale.
+  /// Goes up whenever ducks or eggs come, go or have news, or the selection
+  /// changes, so painters know their semantics (and still pictures) are stale.
   int version = 0;
 
   /// How big a duck is drawn for [parameters]: a log scale, so a 45M
@@ -451,11 +451,18 @@ class FarmWorld extends ChangeNotifier {
     changed |= eggCount != eggs.length;
 
     final known = {for (final d in ducks) d.id, for (final e in eggs) e.id};
+    // Fresh runs may look different (an egg's progress), without any coming
+    // or going.
+    var refreshed = false;
     for (final duck in ducks) {
-      duck.run = byId[duck.id]!;
+      final run = byId[duck.id]!;
+      refreshed |= !identical(run, duck.run);
+      duck.run = run;
     }
     for (final egg in eggs) {
-      egg.run = byId[egg.id]!;
+      final run = byId[egg.id]!;
+      refreshed |= !identical(run, egg.run);
+      egg.run = run;
     }
     for (final run in runs) {
       if (known.contains(run.id)) continue;
@@ -489,7 +496,7 @@ class FarmWorld extends ChangeNotifier {
     }
     if (changed) _regroup();
     _placeEggs();
-    if (changed) version++;
+    if (changed || refreshed) version++;
   }
 
   /// Sets which group each finished run is in and its rank there (1 is

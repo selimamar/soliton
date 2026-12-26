@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliton/data/api_run_repository.dart';
+import 'package:soliton/data/board_providers.dart';
 import 'package:soliton/data/combined_run_repository.dart';
 import 'package:soliton/data/providers.dart';
 import 'package:soliton/data/run_repository.dart';
@@ -60,6 +61,61 @@ void main() {
     labServer.down = true;
     await expectLater(combined().fetchRuns(), throwsA(anything), reason: 'none reachable');
   });
+
+  for (final shown in [lab.id, ServerList.allId]) {
+    test('the board takes the listed runs from the list ($shown)', () async {
+      final list = ServerList(
+        servers: const [lab, laptop],
+        currentId: shown,
+        tokens: const {'s1': 'secret', 's2': 'secret'},
+      );
+      final container = ProviderContainer(
+        overrides: [
+          settingsStoreProvider.overrideWithValue(
+            MemorySettingsStore({
+              ServerList.serversKey: list.encodeServers(),
+              ServerList.currentKey: shown,
+            }),
+          ),
+          savedTokenProvider.overrideWithValue(list.encodeTokens()),
+          apiClientFactoryProvider.overrideWithValue(
+            (connection) => (connection.address == lab.address ? labServer : laptopServer)
+                .clientFor(connection),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      container
+        ..listen(allRunsProvider, (_, _) {})
+        ..listen(boardRunsProvider, (_, _) {});
+      Future<Set<String>> ids() async => {
+        for (final r in await container.read(boardRunsProvider.future)) r.id,
+      };
+      expect(await ids(), {'s1~resnet50-cifar', 's2~unet-seg'});
+      await pumpEventQueue();
+      expect((labServer.listed.length, laptopServer.listed.length), (1, 1));
+      expect(labServer.listed.single, {'scripts': 'false'}, reason: 'the list shows none');
+
+      container.invalidate(allRunsProvider);
+      await container.read(allRunsProvider.future);
+      await pumpEventQueue();
+      expect(await ids(), {'s1~resnet50-cifar', 's2~unet-seg'});
+      expect((labServer.listed.length, laptopServer.listed.length), (2, 2));
+
+      // The other server's runs still show without the listed one's.
+      if (shown == lab.id) {
+        labServer.down = true;
+        container.invalidate(boardRunsProvider);
+        container.invalidate(allRunsProvider);
+        await pumpEventQueue();
+        labServer.down = false;
+        container.invalidate(allRunsProvider);
+        await container.read(allRunsProvider.future);
+        await pumpEventQueue();
+        expect(await ids(), {'s1~resnet50-cifar', 's2~unet-seg'}, reason: 'back again');
+      }
+    });
+  }
 
   testWidgets('All servers shows every server\'s runs, opens each, and follows them live', (
     tester,

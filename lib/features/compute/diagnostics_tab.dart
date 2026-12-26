@@ -10,7 +10,7 @@ import '../../shared/formatters.dart';
 import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/spaced_list_view.dart';
 import '../../shared/widgets/xy_chart_card.dart';
-import '../run_detail/tabs/fields_tab.dart' show CurvesCards;
+import '../run_shared/fields/curves_cards.dart' show CurvesCards;
 import 'simulation_text.dart';
 
 /// Every value a simulation logged, each against simulated time (or the

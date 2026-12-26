@@ -19,6 +19,7 @@ import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/section_icons.dart';
 import 'board_dialogs.dart';
 import 'board_screen.dart';
+import '../../shared/widgets/confirm_dialog.dart';
 
 /// An open card: everything on it, editable. Text is saved when its field
 /// loses focus (or the card closes); everything else at once.
@@ -170,24 +171,14 @@ class _CardDetailState extends ConsumerState<CardDetail> {
   Future<void> _delete() async {
     final placed = _shown;
     if (placed == null) return;
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete this card?'),
-        content: Text('"${placed.card.title}" and its notes go. Linked runs and datasets stay.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final yes = await confirm(
+      context,
+      title: 'Delete this card?',
+      message: '"${placed.card.title}" and its notes go. Linked runs and datasets stay.',
+      action: 'Delete',
+      filled: true,
     );
-    if (yes != true || !mounted) return;
+    if (!yes || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     _shown = null;
     widget.onClosed?.call();

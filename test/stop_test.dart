@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliton/data/mock/mock_runs.dart';
-import 'package:soliton/features/run_detail/widgets/stop_button.dart';
+import 'package:soliton/features/run_shared/stop_button.dart';
 import 'package:soliton/models/run.dart';
 
 import 'test_app.dart';

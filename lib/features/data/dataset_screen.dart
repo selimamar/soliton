@@ -18,8 +18,8 @@ import '../../shared/widgets/spaced_list_view.dart';
 import '../../shared/widgets/sparkline.dart';
 import '../../shared/widgets/stat_tile.dart';
 import '../../shared/widgets/status_chip.dart';
-import '../run_detail/system_usage.dart';
-import '../run_detail/widgets/field_heatmap.dart';
+import '../run_shared/system_usage.dart';
+import '../run_shared/fields/field_heatmap.dart';
 
 /// One dataset: its size and contents, a few samples, where it is and how
 /// it was made, and the runs that train on it.

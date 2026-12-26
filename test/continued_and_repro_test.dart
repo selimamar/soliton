@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:soliton/features/run_detail/widgets/jobs_card.dart';
-import 'package:soliton/features/run_detail/widgets/reproduce_card.dart';
+import 'package:soliton/features/run_shared/jobs_card.dart';
+import 'package:soliton/features/run_shared/reproduce_card.dart';
 import 'package:soliton/models/run_job.dart';
 import 'package:soliton/models/system_info.dart';
 import 'package:soliton/shared/widgets/line_chart_card.dart';

@@ -116,14 +116,9 @@ badge with the agent's provider and project. See
 
 Keep the two in step: a change to one skill's instructions belongs in the
 other too (the Codex skill splits them into `SKILL.md` and `references/`).
-The wrapper lives in both `scripts/` folders; edit the Claude Code copy and
-copy it over:
-
-```bash
-cp skills/claude-code/soliton/scripts/monitor_solver.py skills/codex/soliton/scripts/
-```
-
-A test (`logger/tests/test_monitor_solver.py`) fails if the copies differ.
+The wrapper is in both `scripts/` folders, because each skill is installed on
+its own: edit the Claude Code one, and the command below copies it to the other
+(a test fails while they differ).
 
 The app carries both skills as zips (`assets/skills/`, for Settings →
 Agents → Skills). After changing a skill, rebuild them:

@@ -9,14 +9,14 @@ import '../../shared/redirect.dart';
 import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/delete_dialog.dart';
 import '../../shared/widgets/status_chip.dart';
-import '../run_detail/fields_wording.dart';
-import '../run_detail/run_detail_screen.dart' show KeepAliveTab;
-import '../run_detail/tabs/fields_tab.dart';
-import '../run_detail/tabs/system_tab.dart';
+import '../run_shared/fields/fields_wording.dart';
+import '../../shared/widgets/keep_alive_tab.dart' show KeepAliveTab;
+import '../run_shared/fields/fields_tab.dart';
+import '../run_shared/system_tab.dart';
 import 'diagnostics_tab.dart';
 import 'simulation_overview_tab.dart';
 import 'simulation_text.dart';
-import '../run_detail/widgets/stop_button.dart';
+import '../run_shared/stop_button.dart';
 
 /// A simulation's tabs, in order; their names are what `?tab=` takes in its
 /// link (e.g. `/compute/kelvin-helmholtz-2048?tab=fields`).
@@ -114,9 +114,10 @@ class SimulationScreen extends ConsumerWidget {
             // As on a run's page: a drag on a chart reads its values.
             physics: const NeverScrollableScrollPhysics(),
             children: [
-              KeepAliveTab(child: SimulationOverviewTab(simulation: run)),
-              KeepAliveTab(child: DiagnosticsTab(simulation: run)),
+              KeepAliveTab(index: 0, child: SimulationOverviewTab(simulation: run)),
+              KeepAliveTab(index: 1, child: DiagnosticsTab(simulation: run)),
               KeepAliveTab(
+                index: 2,
                 child: FieldsWording(
                   prediction: 'Field',
                   compares: false,
@@ -124,7 +125,7 @@ class SimulationScreen extends ConsumerWidget {
                   child: FieldsTab(runId: run.id),
                 ),
               ),
-              KeepAliveTab(child: SystemTab(run: run)),
+              KeepAliveTab(index: 3, child: SystemTab(run: run)),
             ],
           ),
         ),

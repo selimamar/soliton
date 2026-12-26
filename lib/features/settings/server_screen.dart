@@ -11,6 +11,7 @@ import '../../data/services/saved_servers.dart';
 import '../../data/services/server_connection.dart';
 import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/spaced_list_view.dart';
+import '../../shared/widgets/confirm_dialog.dart';
 
 /// The Soliton servers the app knows: switch between them, rename or remove
 /// them, or add one (its address and token are checked before they are
@@ -41,28 +42,16 @@ class _ServerScreenState extends ConsumerState<ServerScreen> {
 
   /// Plain http to an address that doesn't look like your own network: the
   /// token would cross the internet readable by anyone on the way.
-  Future<bool> _confirmPlainHttp() async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: const Text('Send the token unencrypted?'),
-          content: const Text(
-            "This address uses plain http:// and doesn't look like it's on your own network. "
-            'The token, which can read and delete all your runs, would travel unencrypted, '
-            'readable by anyone on the way (public Wi-Fi, the networks in between). Use the '
-            "server's https:// address if it has one.",
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Connect anyway'),
-            ),
-          ],
-        ),
-      ) ??
-      false;
+  Future<bool> _confirmPlainHttp() => confirm(
+    context,
+    title: 'Send the token unencrypted?',
+    message:
+        "This address uses plain http:// and doesn't look like it's on your own network. "
+        'The token, which can read and delete all your runs, would travel unencrypted, '
+        'readable by anyone on the way (public Wi-Fi, the networks in between). Use the '
+        "server's https:// address if it has one.",
+    action: 'Connect anyway',
+  );
 
   Future<void> _connect() async {
     final connection = ServerConnection.parse(_address.text, _token.text);
@@ -262,9 +251,7 @@ class _ServerListCard extends ConsumerWidget {
                   ? null
                   : () {
                       servers.switchTo(ServerList.allId);
-                      ScaffoldMessenger.of(context)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(const SnackBar(content: Text('Showing all servers')));
+                      ScaffoldMessenger.of(context).say('Showing all servers');
                     },
             ),
           for (final server in list.servers)
@@ -282,9 +269,7 @@ class _ServerListCard extends ConsumerWidget {
                   ? null
                   : () {
                       servers.switchTo(server.id);
-                      ScaffoldMessenger.of(context)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(SnackBar(content: Text('Showing ${server.name}')));
+                      ScaffoldMessenger.of(context).say('Showing ${server.name}');
                     },
               trailing: PopupMenuButton<String>(
                 tooltip: 'More for ${server.name}',
@@ -319,20 +304,13 @@ class _ServerListCard extends ConsumerWidget {
   }
 
   Future<void> _remove(BuildContext context, Servers servers, SavedServer server) async {
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Remove ${server.name}?'),
-        content: const Text(
-          'The app forgets its address and token on this device. Its runs stay on the server.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
-        ],
-      ),
+    final yes = await confirm(
+      context,
+      title: 'Remove ${server.name}?',
+      message: 'The app forgets its address and token on this device. Its runs stay on the server.',
+      action: 'Remove',
     );
-    if (yes == true) servers.remove(server.id);
+    if (yes) servers.remove(server.id);
   }
 }
 

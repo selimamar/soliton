@@ -8,6 +8,7 @@ import '../../shared/formatters.dart';
 import '../../shared/widgets/agent_badge.dart';
 import '../../shared/widgets/async_value_view.dart';
 import 'run_tree.dart';
+import '../../shared/widgets/confirm_dialog.dart';
 
 /// Opens [suggestion]'s sheet: what it changes, why, who suggested it, and
 /// sending it to an agent (a board card) or dismissing it.
@@ -39,23 +40,13 @@ class _SuggestionSheetState extends ConsumerState<SuggestionSheet> {
       await ref.read(agentActionsProvider).answer(widget.suggestion.placed, accept: accept);
     } on Object catch (error) {
       if (mounted) setState(() => _busy = false);
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              "Couldn't ${accept ? 'send' : 'dismiss'} it. ${describeError(error).message}",
-            ),
-          ),
-        );
+      messenger.say("Couldn't ${accept ? 'send' : 'dismiss'} it. ${describeError(error).message}");
       return;
     }
     // Closed by hand meanwhile: what is on top now is the page below.
     if (sheet?.isCurrent ?? false) sheet!.navigator!.pop();
     if (accept) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Added to the board')));
+      messenger.say('Added to the board');
     }
   }
 

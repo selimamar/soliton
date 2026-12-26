@@ -25,11 +25,10 @@ import secrets
 import shlex
 import sys
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from ._util import urlopen
+from ._util import api_request, urlopen
 
 DEFAULT_FILE = "~/.soliton_env"
 AGENT_FILE = "~/.soliton_agent_env"  # Where `soliton mcp` reads its server and token.
@@ -54,60 +53,46 @@ def normalize_server(address: str) -> str:
     return address
 
 
+def _ask(server: str, path: str, token: str, timeout: float) -> Tuple[str, str, object]:
+    """What the server says to [token] at [path]: (what went wrong, a detail,
+    None), or ("", "", its answer). An HTTP error that says nothing of the
+    token is NOT_SOLITON, with the code as detail."""
+    try:
+        with urlopen(api_request(server, path, token), timeout=timeout) as response:
+            return "", "", json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors="replace")
+        if 300 <= error.code < 400:  # Not followed: see _util.urlopen.
+            return REDIRECTED, error.headers.get("Location", "") if error.headers else "", None
+        if error.code == 403 and "job token" in detail:
+            return JOB, "", None
+        if error.code == 401:
+            return WRONG, "", None
+        if error.code == 429:
+            return THROTTLED, "", None
+        return NOT_SOLITON, f"HTTP {error.code}", None
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        return UNREACHABLE, str(getattr(error, "reason", error)), None
+
+
 def check_token(server: str, token: str, timeout: float = 15) -> Tuple[str, str]:
     """Which kind of token the server takes [token] for, and a detail:
     MAIN, JOB, WRONG, THROTTLED, UNREACHABLE or NOT_SOLITON. The session
     endpoint takes only the main token, and names the job token when it
     refuses it."""
-    request = urllib.request.Request(
-        server + "/api/session",
-        headers={"Authorization": f"Bearer {token}", "User-Agent": "soliton-logger"},
-    )
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            body = json.loads(response.read() or b"{}")
-            return (MAIN, "") if isinstance(body, dict) and body.get("ok") else (NOT_SOLITON, "")
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors="replace")
-        if 300 <= error.code < 400:  # Not followed: see _util.urlopen.
-            return REDIRECTED, error.headers.get("Location", "") if error.headers else ""
-        if error.code == 403 and "job token" in detail:
-            return JOB, ""
-        if error.code == 401:
-            return WRONG, ""
-        if error.code == 429:
-            return THROTTLED, ""
-        return NOT_SOLITON, f"HTTP {error.code}"
-    except (urllib.error.URLError, OSError, ValueError) as error:
-        return UNREACHABLE, str(getattr(error, "reason", error))
+    problem, detail, body = _ask(server, "/api/session", token, timeout)
+    if problem:
+        return problem, detail
+    return (MAIN, "") if isinstance(body, dict) and body.get("ok") else (NOT_SOLITON, "")
 
 
 def check_agent_token(server: str, token: str, timeout: float = 15) -> Tuple[str, str]:
     """As check_token, for `soliton setup --agent`: READ or AGENT (an agent
     token, with its name as detail), MAIN, JOB, or what went wrong;
     OLD_SERVER for a server without agent tokens yet."""
-    request = urllib.request.Request(
-        server + "/api/agents/me",
-        headers={"Authorization": f"Bearer {token}", "User-Agent": "soliton-logger"},
-    )
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            body = json.loads(response.read() or b"{}")
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors="replace")
-        if 300 <= error.code < 400:
-            return REDIRECTED, error.headers.get("Location", "") if error.headers else ""
-        if error.code == 403 and "job token" in detail:
-            return JOB, ""
-        if error.code == 404:
-            return OLD_SERVER, ""
-        if error.code == 401:
-            return WRONG, ""
-        if error.code == 429:
-            return THROTTLED, ""
-        return NOT_SOLITON, f"HTTP {error.code}"
-    except (urllib.error.URLError, OSError, ValueError) as error:
-        return UNREACHABLE, str(getattr(error, "reason", error))
+    problem, detail, body = _ask(server, "/api/agents/me", token, timeout)
+    if problem:
+        return (OLD_SERVER, "") if detail == "HTTP 404" else (problem, detail)
     access = body.get("access") if isinstance(body, dict) else None
     if access in (READ, AGENT):
         return access, str(body.get("name") or "")

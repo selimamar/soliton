@@ -17,8 +17,7 @@ Into the Python environment you train with:
 pip install ./logger        # from a copy of this repository
 ```
 
-Once the repository is on GitHub, `pip install "git+https://github.com/<you>/<repo>.git#subdirectory=logger"`
-works too.
+or, without a copy, `pip install "git+https://github.com/selimamar/soliton.git#subdirectory=logger"`.
 
 ## Setting up a machine: `soliton setup`
 
@@ -187,7 +186,8 @@ While it runs, every 15 seconds (`system_interval`), it samples:
 | `system/memory_gb`, `system/memory` | Memory in use, GB and % of the limit |
 
 Samples are stored at the step training is at. GPUs come from `nvidia-smi`
-(only the job's: it follows `CUDA_VISIBLE_DEVICES`). In a Slurm job, memory and
+(only the job's: it follows `CUDA_VISIBLE_DEVICES`); after failing three times
+in a row it isn't asked again. In a Slurm job, memory and
 CPU are the whole job's (DataLoader workers included), read from its cgroup:
 the memory is what Slurm's `--mem` limit applies to, so a run creeping towards
 100% is about to be killed. In a container (Modal, Docker, Kubernetes) they
@@ -460,10 +460,12 @@ run = soliton.init("fno-ns", datasets=[ds])     # listed under the dataset
   and a fingerprint (from the files' names, sizes and dates: it changes
   when they do). For NumPy (`.npy`, `.npz`), HDF5, NetCDF, MAT and Zarr
   files it also reads each array's shape and type, the range, mean and
-  spread over the first 64 samples, and four small sample previews (a
+  spread over the first 64 samples (fewer once they add up to 256 MB), and
+  four small sample previews (a
   sample's trailing axes beyond two are cut at their last index, e.g. the
   last time step). Only headers and those first samples are read, so a
-  terabyte file is as quick as a small one. HDF5, NetCDF 4 and MAT v7.3
+  terabyte file is as quick as a small one (a `.npz` is unpacked whole, up
+  to 512 MB; larger ones give names and shapes only). HDF5, NetCDF 4 and MAT v7.3
   need `h5py`; Zarr needs `zarr`; older MAT files need SciPy.
 - What you pass wins over what is read: `name` (default: the file's name)
   and `version` make the id (`ns2d-vorticity-v3`); `samples`, `splits`,

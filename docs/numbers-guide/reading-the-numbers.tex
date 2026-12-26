@@ -743,7 +743,7 @@ from different runs share one colour scale, so you can compare them by eye.}
 
 \side[0.5]{\figStorage}{%
 \textbf{Storage} (Settings → Storage) estimates how much space each run takes
-on the server, roughly 100 bytes per curve point plus the stored layer
+on the server, roughly 50 bytes per curve point (100 on PostgreSQL) plus the stored layer
 measurements, fields, pictures and output. \textbf{Thinning} an ended run
 keeps 1,000 points per curve and the latest field and picture: it looks the
 same in the app and takes a fraction of the space. “Give back” then returns

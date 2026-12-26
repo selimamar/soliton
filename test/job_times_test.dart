@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:soliton/data/mock/mock_runs.dart';
-import 'package:soliton/features/run_detail/widgets/job_times.dart';
+import 'package:soliton/features/run_shared/job_times.dart';
 import 'package:soliton/models/run.dart';
 import 'package:soliton/models/system_info.dart';
 import 'package:soliton/shared/formatters.dart';

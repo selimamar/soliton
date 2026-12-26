@@ -8,6 +8,7 @@ import '../../data/providers.dart';
 import '../../data/services/api_client.dart';
 import '../../data/services/server_connection.dart';
 import '../../shared/widgets/async_value_view.dart';
+import '../../shared/widgets/confirm_dialog.dart';
 
 /// Whether the connected server has a job token: null while not connected,
 /// or for a server too old to have them.
@@ -127,7 +128,8 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
 
   Future<void> _create({required bool replacing}) async {
     if (replacing &&
-        !await _confirm(
+        !await confirm(
+          context,
           title: 'Make a new job token?',
           message: 'Jobs using the current one are refused until they use the new one.',
           action: 'Make new token',
@@ -152,7 +154,8 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
   }
 
   Future<void> _turnOff() async {
-    if (!await _confirm(
+    if (!await confirm(
+      context,
       title: 'Turn off the job token?',
       message:
           "Jobs using it are refused until they use the server's main token again, which "
@@ -176,9 +179,7 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
       return await request(client);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(describeError(error).message)));
+        ScaffoldMessenger.of(context).say(describeError(error).message);
       }
       return null;
     } finally {
@@ -187,24 +188,6 @@ class _JobTokenSectionState extends ConsumerState<JobTokenSection> {
       if (mounted) setState(() => _busy = false);
     }
   }
-
-  Future<bool> _confirm({
-    required String title,
-    required String message,
-    required String action,
-  }) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(title),
-          content: Text(message),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(action)),
-          ],
-        ),
-      ) ??
-      false;
 }
 
 /// Asks before making a new main token, and whether to revoke the agents'

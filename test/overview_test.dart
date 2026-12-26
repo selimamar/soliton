@@ -198,6 +198,61 @@ void main() {
     });
   });
 
+  group('RunLinks', () {
+    final runs = [
+      for (var i = 0; i < 60; i++)
+        run(
+          'r$i',
+          ago: Duration(hours: 100 - i),
+          status: i % 9 == 8 ? RunStatus.queued : RunStatus.finished,
+          settings: {
+            for (var k = 0; k < 6; k++)
+              if ((i + k) % 7 > 0) 'k$k': '${i * (k + 1) % 3}',
+          },
+        ),
+    ];
+
+    test('the closest earlier run is the parent, the latest of those as close', () {
+      final started = [
+        for (final r in runs)
+          if (r.status != RunStatus.queued) r,
+      ];
+      final parents = <String, String>{};
+      for (final (i, r) in started.indexed) {
+        int apart(Run e) => {
+          ...e.hyperparameters.keys,
+          ...r.hyperparameters.keys,
+        }.where((k) => e.hyperparameters[k] != r.hyperparameters[k]).length;
+        Run? best;
+        for (final e in started.take(i)) {
+          if (best == null || apart(e) <= apart(best)) best = e;
+        }
+        if (best == null) continue;
+        final keys = {...best.hyperparameters.keys, ...r.hyperparameters.keys}.length;
+        if (keys > 0 && apart(best) * 2 <= keys) parents[r.id] = best.id;
+      }
+      expect(RunLinks.of(runs.reversed.toList()).parents, parents);
+      expect(parents, isNotEmpty);
+    });
+
+    test('they fit the same runs loaded again, but not changed ones', () {
+      final links = RunLinks.of(runs);
+      Run again(Run r, [Map<String, Object?> change = const {}]) =>
+          Run.fromJson({...r.toJson(), ...change});
+      expect(links.fits([for (final r in runs) again(r)]), isTrue);
+      expect(links.fits(runs.skip(1).toList()), isFalse, reason: 'one gone');
+      expect(links.fits([...runs, run('new', ago: Duration.zero)]), isFalse);
+      Run edited(Run r) => r.id == 'r3'
+          ? again(r, {
+              'hyperparameters': {'k0': 'x'},
+            })
+          : r;
+      expect(links.fits([for (final r in runs) edited(r)]), isFalse);
+      Run begun(Run r) => r.id == 'r8' ? again(r, {'status': 'live'}) : r;
+      expect(links.fits([for (final r in runs) begun(r)]), isFalse, reason: 'a queued one began');
+    });
+  });
+
   group('RunTree', () {
     LatestMetric m(double v) => LatestMetric(latest: v, min: v);
     const base = {'Width': '32', 'Modes': '8', 'Optimizer': 'Adam'};

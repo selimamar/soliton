@@ -66,3 +66,22 @@ class SpacedListView extends StatelessWidget {
     );
   }
 }
+
+/// A padded [ListView] of cards that bring their own spacing, in a column of
+/// at most [maxContentWidth]. Only the children near the screen are built.
+class CenteredListView extends StatelessWidget {
+  const CenteredListView({super.key, required this.children, this.top = 16});
+
+  final List<Widget> children;
+
+  /// The space above the first child.
+  final double top;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final side = math.max(16.0, (constraints.maxWidth - maxContentWidth) / 2);
+      return ListView(padding: EdgeInsets.fromLTRB(side, top, side, 16), children: children);
+    },
+  );
+}

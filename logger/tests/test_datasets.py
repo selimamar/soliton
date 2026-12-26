@@ -61,6 +61,39 @@ def test_npz_and_folders(tmp_path):
     assert (info["files"], info["format"], info["samples"]) == (3, "NumPy", 2)
 
 
+def test_the_range_and_spread_are_those_of_the_samples_together(tmp_path):
+    data = np.random.default_rng(1).normal(3, 2, (80, 20, 20))
+    data[5] += 40  # Samples with means far apart.
+    data[7, 0, 0], data[8] = np.inf, np.nan
+    np.save(tmp_path / "u.npy", data)
+    np.save(tmp_path / "t.npy", data[:, 1, 1])
+    for name, seen in (("u", data[:64]), ("t", data[:, 1, 1])):
+        finite = seen[np.isfinite(seen)]
+        (variable,) = describe(tmp_path / f"{name}.npy").description["variables"]
+        assert (variable["min"], variable["max"]) == (finite.min(), finite.max())
+        assert variable["mean"] == pytest.approx(finite.mean())
+        assert variable["std"] == pytest.approx(finite.std())
+
+
+def test_large_samples_are_not_all_read(tmp_path, monkeypatch):
+    path = tmp_path / "u.npy"
+    np.save(path, np.arange(10.0).reshape(10, 1) * np.ones((1, 100)))
+    monkeypatch.setattr("soliton._datasets.SAMPLED_BYTES", 3 * 800)
+    (variable,) = describe(path).description["variables"]
+    assert (variable["min"], variable["max"], variable["mean"]) == (0, 2, 1)
+
+
+def test_an_npz_array_is_unpacked_once_not_per_sample(tmp_path, monkeypatch):
+    np.savez_compressed(tmp_path / "u.npz", u=np.ones((50, 8, 8)), t=np.arange(50.0))
+    unpacked = []
+    read = np.lib.npyio.NpzFile.__getitem__
+    monkeypatch.setattr(np.lib.npyio.NpzFile, "__getitem__",
+                        lambda self, key: unpacked.append(key) or read(self, key))
+    info = describe(tmp_path / "u.npz").description
+    assert info["variables"][1]["max"] == 49 and len(info["previews"]) == 4
+    assert unpacked == ["u", "t", "u"], "the last time for the previews"
+
+
 def test_what_is_given_wins_and_bad_input(tmp_path):
     info = describe(name="benchmark", samples=5, sample_shape=[64, 64],
                     variables=[{"name": "u", "unit": "m/s", "min": 0, "max": float("nan")}],

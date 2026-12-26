@@ -12,16 +12,16 @@ import '../../shared/widgets/key_value_row.dart';
 import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/spaced_list_view.dart';
 import '../../shared/widgets/stat_tile.dart';
-import '../run_detail/tabs/overview_tab.dart' show CostStrip, StatusBanner, thinnedNote;
-import '../run_detail/widgets/agent_cards.dart';
-import '../run_detail/widgets/run_notes_card.dart';
+import '../run_shared/status_banner.dart' show CostStrip, StatusBanner, thinnedNote;
+import '../run_shared/agent_cards.dart';
+import '../run_shared/run_notes_card.dart';
 import 'simulation_text.dart';
-import '../run_detail/widgets/job_times.dart';
-import '../run_detail/widgets/output_card.dart';
-import '../run_detail/widgets/queue_card.dart';
-import '../run_detail/widgets/resources_card.dart';
-import '../run_detail/widgets/jobs_card.dart';
-import '../run_detail/widgets/stop_button.dart';
+import '../run_shared/job_times.dart';
+import '../run_shared/output_card.dart';
+import '../run_shared/queue_card.dart';
+import '../run_shared/resources_card.dart';
+import '../run_shared/jobs_card.dart';
+import '../run_shared/stop_button.dart';
 
 /// Where a simulation is (simulated time, or iterations for a steady
 /// solve), how long it has taken and has left, its cost, and its setup.

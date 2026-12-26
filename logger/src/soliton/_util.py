@@ -11,6 +11,7 @@ import re
 import secrets
 import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -250,6 +251,19 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
 
 
 _opener = urllib.request.build_opener(_NoRedirects)
+
+
+def api_request(server: str, path: str, token: str, *, method: str = "GET",
+                params: Optional[Mapping[str, Any]] = None, data: Optional[bytes] = None,
+                headers: Optional[Mapping[str, str]] = None,
+                agent: str = "soliton-logger") -> urllib.request.Request:
+    """A request to the server's API, with the token; [data] is JSON."""
+    query = "?" + urllib.parse.urlencode(params) if params else ""
+    return urllib.request.Request(server + path + query, data=data, method=method, headers={
+        "Authorization": f"Bearer {token}", "User-Agent": agent, "Accept": "application/json",
+        **({"Content-Type": "application/json"} if data is not None else {}),
+        **(headers or {}),
+    })
 
 
 def urlopen(request: urllib.request.Request, timeout: float):

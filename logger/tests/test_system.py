@@ -78,6 +78,24 @@ def test_gpu_usage_is_sampled(fake_nvidia_smi):
     assert "system/memory_gb" in values
 
 
+def test_one_failed_nvidia_smi_does_not_end_gpu_monitoring(fake_nvidia_smi):
+    works = fake_nvidia_smi.read_text()
+    monitor = SystemMonitor(lambda _: None, env={})
+    for _ in range(2):  # Never three times in a row.
+        for _ in range(2):
+            fake_nvidia_smi.write_text("#!/bin/sh\nexit 9\n")
+            assert "system/gpu.1.utilization" not in monitor.sample()
+        fake_nvidia_smi.write_text(works)
+        assert monitor.sample()["system/gpu.1.utilization"] == 97
+
+    # A driver that never works isn't asked for the whole run.
+    asked = fake_nvidia_smi.parent / "asked"
+    fake_nvidia_smi.write_text(f"#!/bin/sh\necho x >> '{asked}'\nexit 9\n")
+    for _ in range(5):
+        monitor.sample()
+    assert asked.read_text().count("x") == 3
+
+
 def test_without_nvidia_smi_there_are_no_gpu_values(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))
     values = SystemMonitor(lambda _: None, env={}).sample()

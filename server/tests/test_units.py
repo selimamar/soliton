@@ -128,7 +128,7 @@ def test_ntfy_health_and_job_started_messages_are_on_by_default():
 def test_queue_waits_read_naturally():
     from datetime import timedelta
 
-    from soliton_server.store import _duration
+    from soliton_server.store.lifecycle import _duration
 
     assert [_duration(timedelta(minutes=m)) for m in (0, 25, 60, 134, 24 * 60, 24 * 60 + 245)] == [
         "0 min", "25 min", "1 h", "2 h 14 min", "1 d", "1 d 4 h"]
@@ -190,7 +190,7 @@ def test_brief_ntfy_messages_name_no_run_and_quote_no_error():
 
 
 def test_auth_failures_block_an_address_for_a_window():
-    from soliton_server.app import AuthFailures
+    from soliton_server.auth import AuthFailures
 
     now = [0.0]
     failures = AuthFailures(allowed=3, window=60, clock=lambda: now[0])

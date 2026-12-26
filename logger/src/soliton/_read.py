@@ -25,12 +25,11 @@ import os
 import re
 import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
-from ._util import urlopen
+from ._util import api_request, urlopen
 
 PAGE = 20_000  # Points per request.
 
@@ -87,9 +86,7 @@ class _Reader:
         self._timeout = timeout
 
     def get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
-        url = self.server + path + ("?" + urllib.parse.urlencode(params) if params else "")
-        request = urllib.request.Request(url, headers={
-            "Authorization": f"Bearer {self._token}", "User-Agent": "soliton-logger"})
+        request = api_request(self.server, path, self._token, params=params)
         try:
             with urlopen(request, timeout=self._timeout) as response:
                 return json.loads(response.read())

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/providers.dart';
 import 'async_value_view.dart' show describeError;
+import 'confirm_dialog.dart';
 
 /// What is being deleted, for the words around it.
 enum DeleteKind {
@@ -61,9 +62,7 @@ Future<bool> confirmAndDelete(
         ? 'Deleted ${items.single.name}'
         : 'Deleted ${kind.count(items.length)}';
   }
-  messenger
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+  messenger?.say(message);
   return outcome.error == null;
 }
 

@@ -24,7 +24,8 @@ class ApiRunRepository implements RunRepository {
 
   @override
   Future<List<Run>> fetchRuns() async => [
-    for (final json in await _list('/runs')) Run.fromJson(json),
+    // Job scripts and packages only show on a run's own page.
+    for (final json in await _list('/runs', {'scripts': 'false'})) Run.fromJson(json),
   ];
 
   @override
@@ -200,8 +201,8 @@ class ApiRunRepository implements RunRepository {
 
   static String _runPath(String runId) => '/runs/${Uri.encodeComponent(runId)}';
 
-  Future<List<Map<String, Object?>>> _list(String path) async =>
-      ((await _client.getJson(path)) as List).cast<Map<String, Object?>>();
+  Future<List<Map<String, Object?>>> _list(String path, [Map<String, String>? query]) async =>
+      ((await _client.getJson(path, query: query)) as List).cast<Map<String, Object?>>();
 
   /// A run's resource; a 404 means the run doesn't exist.
   Future<Object?> _object(String runId, String path, [Map<String, String>? query]) async {

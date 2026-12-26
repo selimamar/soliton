@@ -7,9 +7,9 @@ import 'package:soliton/data/api_run_repository.dart';
 import 'package:soliton/data/mock/mock_run_repository.dart';
 import 'package:soliton/data/run_repository.dart';
 import 'package:soliton/data/services/server_connection.dart';
-import 'package:soliton/features/run_detail/volume/volume_renderer.dart';
-import 'package:soliton/features/run_detail/volume/volume_view.dart';
-import 'package:soliton/features/run_detail/widgets/field_heatmap.dart';
+import 'package:soliton/features/run_shared/fields/volume_renderer.dart';
+import 'package:soliton/features/run_shared/fields/volume_view.dart';
+import 'package:soliton/features/run_shared/fields/field_heatmap.dart';
 import 'package:soliton/models/field_snapshot.dart';
 import 'package:soliton/shared/formatters.dart';
 import 'package:soliton/shared/colormaps.dart';
@@ -34,6 +34,20 @@ Future<void> openFieldsTab(WidgetTester tester, String runId) async {
 
 void main() {
   group('FieldSnapshot', () {
+    test('a plane asked for again is the same object, so its map needn\'t repaint', () {
+      final data = Float32List.fromList([for (var i = 0; i < 2 * 4 * 5 * 30; i++) i.toDouble()]);
+      final s = FieldSnapshot(name: 'u', step: 0, shape: [4, 5, 30], frames: 2, prediction: data);
+      final first = s.plane(data, frame: 1, axis: 2, index: 7).values;
+      expect(s.plane(data, frame: 1, axis: 2, index: 7).values, same(first));
+      expect(s.plane(data, axis: 2, index: 7).values, isNot(first), reason: 'another frame');
+      for (var i = 0; i < 30; i++) {
+        expect(s.plane(data, frame: 1, axis: 2, index: i).values.first, 600 + i);
+      }
+      final later = s.plane(data, frame: 1, axis: 2, index: 7).values;
+      expect(later, isNot(same(first)), reason: 'only the latest are kept');
+      expect(later, first);
+    });
+
     test('reads the 16-bit format the logger sends', () {
       // Codes 0, 65534 and NaN, little-endian, between -1 and 3.
       final bytes = ByteData(6)

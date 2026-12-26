@@ -9,12 +9,13 @@ import '../../shared/redirect.dart';
 import '../../shared/widgets/async_value_view.dart';
 import '../../shared/widgets/delete_dialog.dart';
 import '../../shared/widgets/status_chip.dart';
-import 'tabs/fields_tab.dart';
+import '../run_shared/fields/fields_tab.dart';
 import 'tabs/layers_tab.dart';
 import 'tabs/metrics_tab.dart';
 import 'tabs/overview_tab.dart';
-import 'tabs/system_tab.dart';
-import 'widgets/stop_button.dart';
+import '../run_shared/system_tab.dart';
+import '../run_shared/stop_button.dart';
+import '../../shared/widgets/keep_alive_tab.dart';
 
 /// The run detail tabs, in order; their names are what `?tab=` takes in a
 /// run's link (e.g. `/runs/fno-navier-stokes?tab=fields`).
@@ -121,37 +122,15 @@ class RunDetailScreen extends ConsumerWidget {
             // before the chart's own recognizer (36 px) gets a chance.
             physics: const NeverScrollableScrollPhysics(),
             children: [
-              KeepAliveTab(child: OverviewTab(run: run)),
-              KeepAliveTab(child: MetricsTab(runId: run.id)),
-              KeepAliveTab(child: LayersTab(runId: run.id)),
-              KeepAliveTab(child: FieldsTab(runId: run.id)),
-              KeepAliveTab(child: SystemTab(run: run)),
+              KeepAliveTab(index: 0, child: OverviewTab(run: run)),
+              KeepAliveTab(index: 1, child: MetricsTab(runId: run.id)),
+              KeepAliveTab(index: 2, child: LayersTab(runId: run.id)),
+              KeepAliveTab(index: 3, child: FieldsTab(runId: run.id)),
+              KeepAliveTab(index: 4, child: SystemTab(run: run)),
             ],
           ),
         ),
       ),
     );
-  }
-}
-
-/// Keeps a tab alive while it is off screen, so switching tabs keeps its
-/// scroll position and doesn't refetch its (auto-disposed) data.
-class KeepAliveTab extends StatefulWidget {
-  const KeepAliveTab({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  State<KeepAliveTab> createState() => _KeepAliveTabState();
-}
-
-class _KeepAliveTabState extends State<KeepAliveTab> with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return widget.child;
   }
 }

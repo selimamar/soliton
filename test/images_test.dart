@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:soliton/data/providers.dart';
 import 'package:soliton/data/services/settings_store.dart';
 import 'package:soliton/data/services/token_store.dart';
-import 'package:soliton/features/run_detail/widgets/images_card.dart';
+import 'package:soliton/features/run_shared/fields/images_card.dart';
 import 'package:soliton/models/logged_image.dart';
 
 import 'fake_server.dart';

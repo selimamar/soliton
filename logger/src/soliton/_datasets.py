@@ -36,6 +36,7 @@ FORMATS = {
 OTHER_FORMATS = {".pt": "PyTorch", ".pth": "PyTorch", ".csv": "CSV", ".parquet": "Parquet",
                  ".vtk": "VTK", ".vtu": "VTK", ".tfrecord": "TFRecord", ".bin": "Binary"}
 SAMPLED = 64  # Samples read for ranges and statistics.
+SAMPLED_BYTES = 256 * 2**20  # Fewer if they are large: this much of an array.
 PREVIEWS = 4  # Sample previews sent.
 PREVIEW_SIZE = 64  # Points per axis of a preview.
 
@@ -120,10 +121,11 @@ def describe(
 def inspect(path: Path) -> dict:
     """What a file or folder says about itself, without reading it all."""
     files = [path] if path.is_file() else _data_files(path)
+    stats = _file_stats(path)
     info: dict = {
-        "sizeBytes": _size(path),
+        "sizeBytes": sum(stat.st_size for _, stat in stats),
         "files": len(files) if path.is_dir() else 1,
-        "fingerprint": _fingerprint(path, files),
+        "fingerprint": _fingerprint(path, stats),
     }
     suffix = path.suffix.lower()
     info["format"] = FORMATS.get(suffix) or OTHER_FORMATS.get(suffix) or _folder_format(files)
@@ -202,8 +204,18 @@ def _npz(path: Path) -> list:
             arrays.append([entry[:-4], shape, str(dtype), None])
     if path.stat().st_size < 512 * 2**20:  # Small enough to load for ranges and previews.
         loaded = np.load(path)
+        last: tuple = (None, None)
+
+        def sample(key: str, i: int):
+            # Each look-up unpacks the whole array: keep the latest one.
+            nonlocal last
+            if last[0] != key:
+                last = (None, None)  # Freed before the next one is unpacked.
+                last = (key, loaded[key])
+            return last[1][i]
+
         for item in arrays:
-            item[3] = (lambda key: lambda i: loaded[key][i])(item[0])
+            item[3] = (lambda key: lambda i: sample(key, i))(item[0])
     return [tuple(a) for a in arrays]
 
 
@@ -228,22 +240,35 @@ def _is_hdf5(path: Path) -> bool:
 
 
 def _stats(get, shape) -> dict:
-    """Range, mean and spread over the first few samples."""
+    """Range, mean and spread over the first few samples, read one at a time:
+    together, 64 large ones could take more memory than the job has."""
     import numpy as np
 
+    low, high, count, mean, squares, read = math.inf, -math.inf, 0, 0.0, 0.0, 0
     try:
         if len(shape) >= 2:
-            values = np.stack([np.asarray(get(i), dtype=np.float64)
-                               for i in range(min(SAMPLED, shape[0]))])
+            samples = (get(i) for i in range(min(SAMPLED, shape[0])))
         else:
-            values = np.asarray([get(i) for i in range(min(4096, shape[0]))], dtype=np.float64)
+            samples = iter([[get(i) for i in range(min(4096, shape[0]))]])
+        for sample in samples:
+            sample = np.asarray(sample)
+            read += sample.nbytes
+            values = sample.astype(np.float64)
+            values = values[np.isfinite(values)]
+            if values.size:
+                low, high = min(low, float(values.min())), max(high, float(values.max()))
+                # Joins this sample's mean and spread to those before it.
+                n, m = values.size, float(values.mean())
+                squares += float(values.var()) * n + (m - mean) ** 2 * count * n / (count + n)
+                mean += (m - mean) * n / (count + n)
+                count += n
+            if read >= SAMPLED_BYTES:
+                break
     except (TypeError, ValueError):  # Not numbers (strings, records).
         return {}
-    finite = values[np.isfinite(values)]
-    if finite.size == 0:
+    if count == 0:
         return {"min": math.nan, "max": math.nan}
-    return {"min": float(finite.min()), "max": float(finite.max()),
-            "mean": float(finite.mean()), "std": float(finite.std())}
+    return {"min": low, "max": high, "mean": mean, "std": math.sqrt(squares / count)}
 
 
 def _preview(array: Any, label: str) -> Optional[dict]:
@@ -311,12 +336,17 @@ def _size(path: Path) -> int:
     return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
 
 
-def _fingerprint(path: Path, files: Iterable[Path]) -> str:
+def _file_stats(path: Path) -> List[tuple]:
+    """(file, its stat) for [path], or for every file in it: asked once, as
+    each takes a while on a cluster's shared disks."""
+    entries = [path] if path.is_file() else [p for p in path.rglob("*") if p.is_file()]
+    return [(p, p.stat()) for p in sorted(entries)]
+
+
+def _fingerprint(path: Path, stats: Iterable[tuple]) -> str:
     """Changes when the files do: their names, sizes and modification times."""
     digest = hashlib.sha1()
-    entries = [path] if path.is_file() else [p for p in path.rglob("*") if p.is_file()]
-    for p in sorted(entries):
-        stat = p.stat()
+    for p, stat in stats:
         digest.update(f"{p.relative_to(path.parent)}|{stat.st_size}|{int(stat.st_mtime)}\n".encode())
     return digest.hexdigest()[:16]
 

@@ -1,0 +1,104 @@
+# Runs every test on each push to a branch and on each pull request. The
+# release workflow (release.yml) calls it too, and publishes nothing unless
+# it passes.
+#
+#   App                analyzer, unit and widget tests
+#   Server and logger  their tests, the server's on SQLite and PostgreSQL,
+#                      then the app's own code against a real server
+
+name: Tests
+
+on:
+  push:
+    branches: ["**"] # not tags: release.yml runs the tests for those
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces the run before it.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.50.0" # the same as in release.yml
+
+jobs:
+  app:
+    name: App
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+
+  python:
+    name: Server and logger
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: tests
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.14.0"
+      # The versions in uv.lock, except that PyTorch is its CPU build: the
+      # locked one brings gigabytes of CUDA libraries on Linux.
+      - name: Install the packages
+        shell: bash
+        run: |
+          uv sync --frozen --all-packages --no-dev
+          uv export --frozen --only-group dev --no-hashes --quiet \
+            | grep -vE '^(cuda|nvidia|triton)' > "$RUNNER_TEMP/test-tools.txt"
+          uv pip install --torch-backend cpu -r "$RUNNER_TEMP/test-tools.txt"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      # With the address set, a PostgreSQL that can't be reached fails the
+      # tests; without it they would be skipped.
+      - name: Test the server
+        env:
+          SOLITON_TEST_POSTGRES_URL: postgresql://postgres:tests@127.0.0.1:5432/postgres
+        run: pytest server/tests -ra
+      - name: Test the logger
+        if: success() || failure()
+        run: pytest logger/tests -ra
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Test the app against a real server
+        shell: bash
+        env:
+          SOLITON_DATA_DIR: ${{ runner.temp }}/server
+          SOLITON_DIR: ${{ runner.temp }}/runs
+          SOLITON_SERVER: http://127.0.0.1:8000
+          SOLITON_TOKEN: a-token-for-these-tests-only
+        run: |
+          soliton-server > "$RUNNER_TEMP/server.log" 2>&1 &
+          trap 'kill %1; cat "$RUNNER_TEMP/server.log"' EXIT
+          curl --silent --show-error --fail --output /dev/null \
+            --retry 30 --retry-delay 1 --retry-connrefused "$SOLITON_SERVER/api/health"
+          soliton demo --steps 200 --delay 0
+          SOLITON_TEST_SERVER="$SOLITON_SERVER" SOLITON_TEST_TOKEN="$SOLITON_TOKEN" \
+            flutter test test/server_contract_test.dart

@@ -53,6 +53,13 @@ class Base(DeclarativeBase):
     pass
 
 
+# SQLite: the rows of a table are kept in the order of its key, inside the
+# key's index, rather than apart from it with every key written twice. That
+# halves tables of many small rows (the points), and a curve's points lie
+# together. migrations.store_by_key brings older databases to it.
+BY_KEY = {"sqlite_with_rowid": False}
+
+
 class RunRow(Base):
     __tablename__ = "runs"
 
@@ -79,6 +86,7 @@ class MetricPointRow(Base):
     """One value of one scalar metric. Non-finite values: see floats.py."""
 
     __tablename__ = "metric_points"
+    __table_args__ = BY_KEY
 
     run_id: Mapped[str] = mapped_column(
         ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
@@ -191,6 +199,7 @@ class LayerPointRow(Base):
     gradNorm, as JSON numbers (or "NaN" strings)."""
 
     __tablename__ = "layer_points"
+    __table_args__ = BY_KEY
 
     run_id: Mapped[str] = mapped_column(
         ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
@@ -485,7 +494,8 @@ def make_engine(url: str) -> Engine:
 
 def make_sessionmaker(engine: Engine) -> sessionmaker:
     """Brings the database up to date (migrations.py), then sessions on it."""
-    from .migrations import migrate
+    from .migrations import migrate, store_by_key
 
     migrate(engine)
+    store_by_key(engine)
     return sessionmaker(engine, expire_on_commit=False)

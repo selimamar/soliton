@@ -103,13 +103,12 @@ void main() {
       expect(find.text('Most used first'), findsOneWidget);
       await tester.tap(find.text('By host'));
       await tester.pumpAndSettle();
-      expect(find.text('Sherlock'), findsWidgets);
       final header = find.widgetWithText(GroupHeader, 'Sherlock');
-      expect(header, findsOneWidget);
-      final shown = find.text('ns2d-vorticity · v3');
-      expect(shown, findsOneWidget);
+      await tester.scrollUntilVisible(header, 200, scrollable: visibleList());
       await tester.ensureVisible(header);
       await tester.pumpAndSettle();
+      final shown = find.text('ns2d-vorticity · v3', skipOffstage: false);
+      expect(shown, findsOneWidget);
       await tester.tap(header);
       await tester.pumpAndSettle();
       expect(shown, findsNothing, reason: 'folded away');
@@ -156,8 +155,12 @@ void main() {
       expect(find.text('By model'), findsNothing, reason: 'simulations have no model');
       await tester.tap(find.text('By project'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(GroupHeader, 'turbulence'), findsOneWidget);
-      expect(find.textContaining('simulation'), findsWidgets);
+      final header = find.widgetWithText(GroupHeader, 'turbulence');
+      await tester.scrollUntilVisible(header, 200, scrollable: visibleList());
+      expect(
+        find.descendant(of: header, matching: find.textContaining('simulation')),
+        findsOneWidget,
+      );
     });
   });
 }
